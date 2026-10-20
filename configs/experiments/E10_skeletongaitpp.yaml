@@ -1,0 +1,5 @@
+extends: ../base.yaml
+id: E10_skeletongaitpp
+model:
+  name: skeletongaitpp
+  blocker: "No pose/keypoint files or validated skeleton rendering are present in the supplied ZIP subset. The required multimodal adapter remains pending."

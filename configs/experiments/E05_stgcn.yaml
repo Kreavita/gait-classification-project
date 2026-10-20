@@ -1,0 +1,5 @@
+extends: ../base.yaml
+id: E05_stgcn
+model:
+  name: stgcn
+  blocker: "The available ZIP parts contain no pose/keypoint files. A verified joint schema and pose importer are required before implementing the ST-GCN experiment."

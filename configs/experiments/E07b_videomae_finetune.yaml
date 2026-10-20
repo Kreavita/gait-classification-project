@@ -1,0 +1,7 @@
+extends: E07_videomae_frozen.yaml
+id: E07b_videomae_finetune
+model:
+  encoder_mode: last_block
+training:
+  lr: 0.00001
+  accumulation_steps: 2

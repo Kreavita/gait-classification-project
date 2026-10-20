@@ -1,0 +1,60 @@
+id: base
+seed: 42
+device: cuda
+runs_root: ${RUNS_ROOT}
+data:
+  manifest: ${CACHE_ROOT}/split_manifest.json
+  cache_root: ${CACHE_ROOT}
+  representation: thermal
+  clip_length: 16
+  stride: 1
+  eval_clips: 4
+  workers: 4
+model:
+  name: resnet_gru
+  pretrained: true
+  encoder_mode: frozen
+  hidden_dim: 256
+  embedding_dim: 256
+  layers: 2
+  heads: 4
+  dropout: 0.1
+training:
+  epochs: 30
+  steps_per_epoch: 50
+  identities_per_batch: 4
+  recordings_per_identity: 2
+  eval_batch_size: 8
+  precision: bf16
+  deterministic: true
+  optimizer: adamw
+  lr: 0.0003
+  weight_decay: 0.01
+  accumulation_steps: 1
+  gradient_clip: 1.0
+  triplet_weight: 1.0
+  ce_weight: 1.0
+  margin: 0.2
+  label_smoothing: 0.1
+evaluation:
+  bootstrap_repetitions: 1000
+  comparisons:
+    - name: normal_to_normal
+      gallery_condition: normal
+      probe_condition: normal
+    - name: normal_to_bag
+      gallery_condition: normal
+      probe_condition: bag
+    - name: normal_to_fast
+      gallery_condition: normal
+      probe_condition: fast
+    - name: indoor_to_outdoor_normal
+      gallery_condition: normal
+      probe_condition: normal
+      gallery_environment: indoor
+      probe_environment: outdoor
+    - name: outdoor_to_indoor_normal
+      gallery_condition: normal
+      probe_condition: normal
+      gallery_environment: outdoor
+      probe_environment: indoor

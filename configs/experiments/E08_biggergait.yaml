@@ -1,0 +1,21 @@
+extends: E01_gaitbase.yaml
+id: E08_biggergait
+data:
+  representation: thermal
+model:
+  name: biggergait
+  pretrained: true
+  encoder_mode: full
+  transfer_checkpoint:
+    repo_id: opengait/OpenGait
+    revision: 77eaf857afc55a17ad560a6401709b57e6789c82
+    filename: CCPG/BiggerGait__DINOv2/BiggerGait__Dinov2_Group/BiggerGait__SmallDINOv2_Gaitbase_84Frame30_448224_6432HPP32_NoAlign_Sep12B_WiMask_2B_6G-30000.pt
+    sha256: 727fdd0e0326c213ede6eef6cd7d8150d2ca25e01be7b7edac842627a8603768
+training:
+  # The official HumanSpace branch differentiates bilinear interpolation on CUDA.
+  deterministic: false
+  lr: 0.0001
+  identities_per_batch: 2
+  recordings_per_identity: 2
+  accumulation_steps: 2
+  eval_batch_size: 1

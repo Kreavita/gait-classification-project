@@ -1,0 +1,11 @@
+extends: ../base.yaml
+id: E07_videomae_frozen
+data:
+  clip_length: 16
+model:
+  name: videomae
+  model_id: MCG-NJU/videomae-base-finetuned-kinetics
+  revision: 488eb9a0565f257b32866000305c8178965eb9f6
+  encoder_mode: frozen
+training:
+  eval_batch_size: 4

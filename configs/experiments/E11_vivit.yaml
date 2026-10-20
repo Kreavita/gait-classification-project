@@ -1,0 +1,11 @@
+extends: ../base.yaml
+id: E11_vivit
+data:
+  clip_length: 32
+model:
+  name: vivit
+  model_id: google/vivit-b-16x2-kinetics400
+  revision: 8a7171a57f79b9aaa58bc8d977c002a0ea0f0d42
+  encoder_mode: frozen
+training:
+  eval_batch_size: 1

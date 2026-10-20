@@ -1,0 +1,21 @@
+bootstrap_repetitions: 1000
+comparisons:
+  - name: normal_to_normal
+    gallery_condition: normal
+    probe_condition: normal
+  - name: normal_to_bag
+    gallery_condition: normal
+    probe_condition: bag
+  - name: normal_to_fast
+    gallery_condition: normal
+    probe_condition: fast
+  - name: indoor_to_outdoor_normal
+    gallery_condition: normal
+    probe_condition: normal
+    gallery_environment: indoor
+    probe_environment: outdoor
+  - name: outdoor_to_indoor_normal
+    gallery_condition: normal
+    probe_condition: normal
+    gallery_environment: outdoor
+    probe_environment: indoor

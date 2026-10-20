@@ -1,0 +1,6 @@
+extends: ../base.yaml
+id: E15_static_thermal
+data:
+  eval_clips: 1
+model:
+  name: static_frame

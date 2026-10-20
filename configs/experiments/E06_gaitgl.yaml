@@ -1,0 +1,10 @@
+extends: E01_gaitbase.yaml
+id: E06_gaitgl
+model:
+  name: gaitgl
+training:
+  # Official MaxPool3d backward has no deterministic CUDA implementation in torch 2.6.
+  deterministic: false
+  optimizer: adam
+  lr: 0.0001
+  logit_scale: 1

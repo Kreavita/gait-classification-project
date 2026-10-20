@@ -1,0 +1,9 @@
+extends: E01_gaitbase.yaml
+id: E02_gaitpart
+model:
+  name: gaitpart
+training:
+  optimizer: adam
+  lr: 0.0001
+  weight_decay: 0.0
+  ce_weight: 0.0

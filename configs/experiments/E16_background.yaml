@@ -1,0 +1,6 @@
+extends: ../base.yaml
+id: E16_background
+data:
+  representation: context
+model:
+  name: mean_image

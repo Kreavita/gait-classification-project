@@ -1,0 +1,10 @@
+extends: ../base.yaml
+id: E08a_dinov2_thermal
+model:
+  name: dinov2
+  model_id: facebook/dinov2-small
+  revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+  image_size: 224
+  encoder_mode: frozen
+training:
+  eval_batch_size: 2

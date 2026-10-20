@@ -1,0 +1,13 @@
+extends: E01_gaitbase.yaml
+id: E09_foundationgait
+model:
+  name: foundationgait
+  pretrained: true
+  encoder_mode: frozen
+  transfer_checkpoint:
+    repo_id: opengait/OpenGait
+    revision: 3c7e58acd560f4ebdc7e647f7eb39949ec1dd2d5
+    filename: FoundationGait/pretraining/0.03B/FoundationGait_Scaling_L1484_C8421.pt
+    sha256: 8a6c19d34eedb22918a522387b193017c1e6173864efc4bdd0970f65b1f59fe9
+training:
+  lr: 0.001

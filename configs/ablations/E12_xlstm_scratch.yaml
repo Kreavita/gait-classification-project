@@ -1,0 +1,5 @@
+extends: ../experiments/E12_resnet_xlstm.yaml
+id: E12_xlstm_scratch
+model:
+  pretrained: false
+  encoder_mode: full

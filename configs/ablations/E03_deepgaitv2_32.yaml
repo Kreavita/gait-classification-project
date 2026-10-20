@@ -1,0 +1,4 @@
+extends: ../experiments/E03_deepgaitv2_p3d.yaml
+id: E03_deepgaitv2_32
+data:
+  clip_length: 32

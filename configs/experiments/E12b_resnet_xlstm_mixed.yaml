@@ -1,0 +1,7 @@
+extends: E12_resnet_xlstm.yaml
+id: E12b_resnet_xlstm_mixed
+model:
+  slstm_at: [1]
+  slstm_backend: vanilla
+training:
+  precision: fp32

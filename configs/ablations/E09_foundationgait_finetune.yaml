@@ -1,0 +1,6 @@
+extends: ../experiments/E09_foundationgait.yaml
+id: E09_foundationgait_finetune
+model:
+  encoder_mode: last_block
+training:
+  lr: 0.0001

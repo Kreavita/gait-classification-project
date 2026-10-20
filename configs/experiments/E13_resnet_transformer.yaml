@@ -1,0 +1,4 @@
+extends: ../base.yaml
+id: E13_resnet_transformer
+model:
+  name: resnet_transformer

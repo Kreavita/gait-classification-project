@@ -1,0 +1,4 @@
+extends: ../experiments/E01_gaitbase.yaml
+id: E01_gaitbase_32
+data:
+  clip_length: 32

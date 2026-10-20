@@ -1,0 +1,15 @@
+extends: ../base.yaml
+id: E01_gaitbase
+data:
+  representation: silhouette
+model:
+  name: gaitbase
+  repo: external/OpenGait
+  pretrained: false
+training:
+  optimizer: sgd
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005
+  logit_scale: 16
+  label_smoothing: 0.0

@@ -1,0 +1,6 @@
+extends: ../base.yaml
+id: E12_resnet_xlstm
+model:
+  name: resnet_xlstm
+  # Official xLSTM[1:0]: matrix-memory blocks; no custom CUDA compiler required.
+  slstm_at: []

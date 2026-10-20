@@ -1,0 +1,8 @@
+runs_root: ${RUNS_ROOT}
+experiments:
+  - configs/experiments/E12b_resnet_xlstm_mixed.yaml
+  - configs/experiments/E14_resnet_lstm.yaml
+  - configs/experiments/E11_vivit.yaml
+  - configs/experiments/E05_stgcn.yaml
+  - configs/ablations/E09_foundationgait_finetune.yaml
+  - configs/experiments/E10_skeletongaitpp.yaml

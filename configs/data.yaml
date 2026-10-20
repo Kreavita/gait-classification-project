@@ -1,0 +1,21 @@
+data_root: ${DATA_ROOT}
+inventory: ${MANIFEST_ROOT}/inventory.json
+cache_root: ${CACHE_ROOT}
+representation: gray
+split_seed: 42
+split_fractions: [0.70, 0.15, 0.15]
+minimum_clip_length: 16
+# Fixed pilot cohort, selected by coverage/quality before identity splitting.
+required_conditions: [normal, bag, fast]
+preprocessing:
+  work_width: 360
+  thermal_size: [128, 128]
+  silhouette_size: [64, 44]
+  minimum_contrast: 15
+  min_area: 0.002
+  max_area: 0.4
+  reject_edge: true
+  # Relative rectangles [x0, y0, x1, y1], verified against sample JPEGs.
+  exclude_regions:
+    - [0.0, 0.0, 0.18, 0.10]
+    - [0.80, 0.88, 1.0, 1.0]

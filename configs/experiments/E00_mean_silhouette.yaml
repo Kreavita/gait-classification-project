@@ -1,0 +1,6 @@
+extends: ../base.yaml
+id: E00_mean_silhouette
+data:
+  representation: silhouette
+model:
+  name: mean_image

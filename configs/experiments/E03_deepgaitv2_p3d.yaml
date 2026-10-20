@@ -1,0 +1,4 @@
+extends: E01_gaitbase.yaml
+id: E03_deepgaitv2_p3d
+model:
+  name: deepgaitv2

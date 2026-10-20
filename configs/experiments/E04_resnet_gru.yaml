@@ -1,0 +1,4 @@
+extends: ../base.yaml
+id: E04_resnet_gru
+model:
+  name: resnet_gru

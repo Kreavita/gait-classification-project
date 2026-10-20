@@ -1,0 +1,4 @@
+extends: ../base.yaml
+id: E14_resnet_lstm
+model:
+  name: resnet_lstm
