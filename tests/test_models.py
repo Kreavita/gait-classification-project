@@ -1,3 +1,4 @@
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -7,13 +8,18 @@ from thermal_gait.models import build_model
 from thermal_gait.training.losses import model_loss
 
 
-@pytest.mark.parametrize("name", ["resnet_gru", "resnet_lstm", "resnet_transformer", "resnet_xlstm"])
-def test_temporal_forward_backward_and_deterministic_inference(name):
-    if name == "resnet_xlstm":
-        pytest.importorskip("xlstm")
+@pytest.mark.parametrize("name,extra", [
+    ("resnet_gru", {}), ("resnet_lstm", {}), ("resnet_transformer", {}),
+    pytest.param("resnet_xlstm", {}, id="resnet_xlstm"),
+    pytest.param("resnet_xlstm", {"layers": 2, "slstm_at": [1], "slstm_backend": "vanilla"},
+                 id="resnet_xlstm_mixed"),
+])
+def test_temporal_forward_backward_and_deterministic_inference(name, extra):
+    if name == "resnet_xlstm" and find_spec("xlstm") is None:
+        pytest.skip("Install the xlstm extra")
     torch.manual_seed(1)
     model = build_model({"name": name, "pretrained": False, "encoder_mode": "full",
-                         "hidden_dim": 32, "embedding_dim": 16, "layers": 1}, 2, 4)
+                         "hidden_dim": 32, "embedding_dim": 16, "layers": 1, **extra}, 2, 4)
     x = torch.rand(4, 4, 1, 32, 32)
     loss, _ = model_loss(model(x), torch.tensor([0, 0, 1, 1]), {})
     loss.backward()

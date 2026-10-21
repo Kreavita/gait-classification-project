@@ -35,6 +35,15 @@ Lizenzvergabe des Projekts.
 
 ## Architekturadaptionen
 
+Der xLSTM-Import verwendet einen zeitlich auf den Import begrenzten Adapter für
+die Änderung von `include_paths(cuda=True)` zu `include_paths(device_type="cuda")`
+in Torch 2.6. Geprüft gegen die installierte Version 1.0.8, die
+[PyTorch-Dokumentation](https://docs.pytorch.org/docs/2.6/cpp_extension.html)
+und den [offiziellen CUDA-Loader](https://github.com/NX-AI/xlstm/blob/main/xlstm/blocks/slstm/src/cuda_init.py).
+Die veröffentlichte Version 2.0.3 enthält die API-Korrektur, zieht aber zusätzliche
+Abhängigkeiten wie `mlstm_kernels` ein. Das Projekt behält daher Version 1.0.8
+mit dokumentierter Importanpassung bei; die Netzoperationen werden nicht verändert.
+
 Die offiziellen OpenGait-`build_network`-/`forward`-Methoden werden unter einem
 privaten Python-Namensraum geladen. Der Framework-BaseModel-Teil mit DDP,
 eigenem Dataset und eigenem Runner wird durch einen kleinen Netzwerkadapter

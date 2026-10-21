@@ -6,6 +6,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ._xlstm import IMPORT_COMPAT, load_xlstm
+
 
 class ImageBaseline(nn.Module):
     def __init__(self, static=False):
@@ -50,22 +52,19 @@ class TemporalModel(nn.Module):
             )
             self.temporal = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
         elif self.kind == "xlstm":
-            from xlstm import (
-                xLSTMBlockStack, xLSTMBlockStackConfig, mLSTMBlockConfig, mLSTMLayerConfig,
-                sLSTMBlockConfig, sLSTMLayerConfig, FeedForwardConfig,
-            )
+            xlstm = load_xlstm()
             slstm_at = cfg.get("slstm_at", [])
             if any(i < 0 or i >= layers for i in slstm_at):
                 raise ValueError("Invalid sLSTM block index")
-            stack = xLSTMBlockStackConfig(
-                mlstm_block=mLSTMBlockConfig(mlstm=mLSTMLayerConfig(num_heads=heads, conv1d_kernel_size=4)),
-                slstm_block=sLSTMBlockConfig(
-                    slstm=sLSTMLayerConfig(backend=cfg.get("slstm_backend", "vanilla"), num_heads=heads),
-                    feedforward=FeedForwardConfig(proj_factor=1.3, act_fn="gelu"),
+            stack = xlstm.xLSTMBlockStackConfig(
+                mlstm_block=xlstm.mLSTMBlockConfig(mlstm=xlstm.mLSTMLayerConfig(num_heads=heads, conv1d_kernel_size=4)),
+                slstm_block=xlstm.sLSTMBlockConfig(
+                    slstm=xlstm.sLSTMLayerConfig(backend=cfg.get("slstm_backend", "vanilla"), num_heads=heads),
+                    feedforward=xlstm.FeedForwardConfig(proj_factor=1.3, act_fn="gelu"),
                 ) if slstm_at else None,
                 embedding_dim=dim, context_length=clip_length, num_blocks=layers, slstm_at=slstm_at,
             )
-            self.temporal = xLSTMBlockStack(stack)
+            self.temporal = xlstm.xLSTMBlockStack(stack)
         else:
             raise ValueError(self.kind)
         self.head = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, cfg.get("embedding_dim", 256)))
@@ -75,6 +74,7 @@ class TemporalModel(nn.Module):
         self.provenance = {
             "name": cfg["name"], "encoder_weights": "ResNet18_Weights.IMAGENET1K_V1" if self.pretrained else None,
             "encoder_mode": self.encoder_mode, "xlstm_implementation": "NX-AI/xlstm==1.0.8" if self.kind == "xlstm" else None,
+            "xlstm_import_compat": IMPORT_COMPAT if self.kind == "xlstm" else None,
             "slstm_at": cfg.get("slstm_at", []) if self.kind == "xlstm" else None,
         }
 
