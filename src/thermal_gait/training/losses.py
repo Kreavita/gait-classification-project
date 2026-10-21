@@ -25,7 +25,10 @@ def model_loss(output, labels, cfg):
     ce = triplet.new_zeros(())
     if logits is not None:
         target = labels[:, None].expand(-1, logits.shape[-1]) if logits.ndim == 3 else labels
+        # Part logits [batch, classes, parts] dispatch to CUDA NLLLoss2d.
+        # Its fused mean uses atomicAdd and rejects strict determinism in
+        # torch 2.6. Reduce the unweighted per-item losses separately instead.
         ce = F.cross_entropy(logits.float() * cfg.get("logit_scale", 1.0), target,
-                             label_smoothing=cfg.get("label_smoothing", 0.0))
+                             label_smoothing=cfg.get("label_smoothing", 0.0), reduction="none").mean()
     total = cfg.get("triplet_weight", 1.0) * triplet + cfg.get("ce_weight", 1.0) * ce
     return total, {"triplet": float(triplet.detach()), "cross_entropy": float(ce.detach())}
