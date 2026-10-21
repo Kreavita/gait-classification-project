@@ -4,7 +4,13 @@ Thermal gait recognition experiments on EJUST-GAIT-Thermal-1. Evaluation uses pe
 
 ## Setup
 
-Use Python 3.10–3.12. Install the project and its test dependencies with `python -m pip install -e ".[test]"`. Run `python -m pytest -q` for the synthetic checks.
+Use Python 3.10–3.12. The setup script installs the project dependencies in a virtual environment.
+
+```bash
+python3 scripts/setup_environment.py
+source .venv/bin/activate
+python -m pytest -q
+```
 
 ## Project guides
 
