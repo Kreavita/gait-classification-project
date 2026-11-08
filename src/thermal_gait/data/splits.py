@@ -4,7 +4,22 @@ import random
 from collections import defaultdict
 
 
-def make_splits(rows, seed=42, fractions=(0.7, 0.15, 0.15)):
+def make_splits(rows, seed=42, fractions=(0.7, 0.15, 0.15), stratify_environment=False):
+    if stratify_environment:
+        environments = defaultdict(set)
+        for row in rows:
+            environments[row["person_id"]].add(row["environment"])
+        strata = defaultdict(list)
+        for row in rows:
+            strata[tuple(sorted(environments[row["person_id"]]))].append(row)
+        assignments = {}
+        for stratum, subset in sorted(strata.items()):
+            if len({r["person_id"] for r in subset}) < 6:
+                raise ValueError(f"Too few identities for environment stratum {stratum}; define a reviewed protocol")
+            assignments.update({r["person_id"]: r["split"] for r in make_splits(subset, seed, fractions)})
+        assigned = [{**r, "split": assignments[r["person_id"]]} for r in rows]
+        validate_splits(assigned)
+        return assigned
     if len(fractions) != 3 or abs(sum(fractions) - 1) > 1e-6 or min(fractions) <= 0:
         raise ValueError("Need three positive split fractions summing to one")
     identities = sorted({r["person_id"] for r in rows})

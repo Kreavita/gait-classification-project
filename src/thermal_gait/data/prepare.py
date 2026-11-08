@@ -107,10 +107,13 @@ def prepare(cfg):
     root = Path(cfg["data_root"]).resolve()
     inventory_path = Path(cfg["inventory"])
     inventory = json.loads(inventory_path.read_text())
+    if inventory.get("training_blockers"):
+        raise ValueError("Audit blocks training: " + ", ".join(inventory["training_blockers"]))
     cache = Path(cfg["cache_root"])
     cache.mkdir(parents=True, exist_ok=True)
     pre = cfg["preprocessing"]
     split_spec = {"seed": cfg.get("split_seed", 42), "fractions": cfg.get("split_fractions", [0.7, 0.15, 0.15])}
+    split_spec["stratify_environment"] = cfg.get("stratify_environment", False)
     cohort_spec = {"minimum_clip_length": cfg.get("minimum_clip_length", 16),
                    "required_conditions": cfg.get("required_conditions", [])}
     recipe = object_hash({"version": PREPROCESS_VERSION, "preprocessing": pre, "split": split_spec,
@@ -127,7 +130,7 @@ def prepare(cfg):
     qc_dir.mkdir(exist_ok=True)
     with FrameReader(root) as reader:
         for n, row in enumerate(source_rows):
-            if any(flag in row["quality_flags"] for flag in ["decode_error", "frame_index_gaps", "inconsistent_dimensions"]):
+            if any(flag in row["quality_flags"] for flag in ["decode_error", "inconsistent_dimensions"]):
                 rejected.append({"sequence_id": row["sequence_id"], "reason": row["quality_flags"]})
                 continue
             target = cache / (row["sequence_id"] + ".npz")
@@ -179,7 +182,7 @@ def prepare(cfg):
             print(f"Prepared {n + 1}/{len(source_rows)}: {row['sequence_id']} ({len(indices)} frames)", flush=True)
     selected, excluded = select_cohort(prepared, cohort_spec["required_conditions"])
     cohort_hash = object_hash(sorted(r["sequence_id"] for r in selected))
-    assigned = make_splits(selected, split_spec["seed"], split_spec["fractions"])
+    assigned = make_splits(selected, split_spec["seed"], split_spec["fractions"], split_spec["stratify_environment"])
     manifest = {
         "schema_version": 2, "recipe_hash": recipe, "inventory_sha256": file_hash(inventory_path),
         "split_seed": split_spec["seed"], "split_fractions": split_spec["fractions"],

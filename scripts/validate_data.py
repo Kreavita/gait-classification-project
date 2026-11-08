@@ -29,6 +29,8 @@ def main():
                               for i, q in enumerate(queries) for j, g in enumerate(gallery))
         result["splits"][split] = {
             "identities": len({r["person_id"] for r in rows}), "recordings": len(rows),
+            "identities_by_environment": {env: len({r["person_id"] for r in rows if r["environment"] == env})
+                                          for env in ("indoor", "outdoor")},
             "genuine_pairs": pairs,
         }
     for length in [16, 32, 48]:

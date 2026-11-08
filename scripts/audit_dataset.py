@@ -1,4 +1,5 @@
 import argparse
+import json
 from pathlib import Path
 
 import _bootstrap  # noqa: F401
@@ -12,12 +13,20 @@ def main():
     p.add_argument("--out", default="docs/dataset_audit.md")
     p.add_argument("--full-hash", action="store_true", help="SHA256 all frames and archives (reads all data)")
     p.add_argument("--verify-images", action="store_true", help="Decode every frame, not just 3 per sequence")
+    p.add_argument("--metadata", type=Path, help="Reviewed recording mapping JSON")
+    p.add_argument("--require-metadata", action="store_true")
+    p.add_argument("--expected-archives", type=int)
+    p.add_argument("--strict", action="store_true")
     args = p.parse_args()
-    result = audit(args.data_root, args.manifest_dir, full_hash=args.full_hash, verify_images=args.verify_images)
+    result = audit(args.data_root, args.manifest_dir, full_hash=args.full_hash, verify_images=args.verify_images,
+                   recording_metadata=json.loads(args.metadata.read_text()) if args.metadata else None,
+                   require_metadata=args.require_metadata, expected_archives=args.expected_archives)
     path = Path(args.out)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(audit_markdown(result))
     print(path)
+    if args.strict and result["training_blockers"]:
+        raise SystemExit("Audit blocked: " + ", ".join(result["training_blockers"]))
 
 
 if __name__ == "__main__":

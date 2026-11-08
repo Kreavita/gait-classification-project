@@ -12,7 +12,14 @@ source .venv/bin/activate
 python -m pytest -q
 ```
 
+Obtain the dataset through IEEE DataPort. Copy `.env.example` to `.env` and configure persistent paths for the data, manifests, caches, and runs. Use a new work directory when the data or preprocessing changes.
+
+See the full-dataset guide for audit and preparation commands.
+
 ## Project guides
 
 - [Dependencies and upstream sources](docs/sources.md)
+- [Dataset access](docs/dataset_download.md)
+- [Full-dataset import](docs/full_dataset.md)
 - [Retrieval evaluation](docs/evaluation_protocol.md)
+- [Classical motion measurement](docs/classical_speed.md)

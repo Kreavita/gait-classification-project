@@ -20,6 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+download = ["boto3>=1.35,<2", "python-dotenv>=1.0,<2"]
 xlstm = ["xlstm==1.0.8"]
 transformers = ["transformers==4.49.0"]
 opengait = ["matplotlib==3.10.1"]

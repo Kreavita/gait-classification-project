@@ -19,6 +19,9 @@ from thermal_gait.utils import atomic_json, file_hash, object_hash
 REPRESENTATIONS = {
     "all_squash_data_gray_frames_1": ("indoor", "gray"),
     "all_squash_data_RGB_frames": ("indoor", "rgb"),
+    "all_squash_data_RGB_frames1": ("indoor", "rgb_alt"),
+    "all_tennis_data_gray_frames": ("outdoor", "gray"),
+    "all_tennis_data_RGB_frames": ("outdoor", "rgb"),
 }
 CONDITIONS = {"normal": "normal", "bag": "bag", "speed": "fast", "fast": "fast"}
 
@@ -27,31 +30,72 @@ def pseudonym(text, prefix):
     return prefix + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def parse_frame(path, mappings=None):
+def parse_frame(path, mappings=None, recording_metadata=None):
     parts = PurePosixPath(path).parts
     if ".." in parts or PurePosixPath(path).is_absolute():
         raise ValueError("Unsafe archive path")
-    known = REPRESENTATIONS | (mappings or {})
-    matching = [(i, known[p]) for i, p in enumerate(parts) if p in known]
+    known = {k.casefold(): v for k, v in (REPRESENTATIONS | (mappings or {})).items()}
+    matching = [(i, known[p.casefold()]) for i, p in enumerate(parts) if p.casefold() in known]
     if len(matching) != 1:
         raise ValueError("Unknown representation directory; add an explicit mapping")
     i, (environment, representation) = matching[0]
     if len(parts) != i + 3:
-        raise ValueError("Expected representation/person_condition/frame.jpeg")
+        raise ValueError("Expected representation/recording/frame.jpeg")
     folder, filename = parts[i + 1:]
-    person, condition = folder.rsplit("_", 1)
-    person = " ".join(unicodedata.normalize("NFKC", person).casefold().split())
-    if condition.casefold() not in CONDITIONS or not person:
-        raise ValueError("Unknown identity or condition suffix")
-    condition = CONDITIONS[condition.casefold()]
-    frame = int(PurePosixPath(filename).stem)
-    # Gray/RGB are derivatives of the same source, not independent recordings.
-    source = pseudonym(f"{person}|{environment}|{condition}", "rec_")
+    recording_key = "/".join(parts[i:-1])
+    explicit = (recording_metadata or {}).get(recording_key)
+    normalized = " ".join(unicodedata.normalize("NFKC", folder).casefold().split())
+    match = re.fullmatch(r"(.+?)[_\s-]+(normal|bag|speed|fast)", normalized)
+    if explicit is not None:
+        if not isinstance(explicit, dict) or explicit.get("reviewed") is not True:
+            raise ValueError("Recording metadata must be reviewed")
+        for field in ("subject", "recording", "condition", "environment"):
+            if not isinstance(explicit.get(field), str) or not explicit[field].strip():
+                raise ValueError("Missing metadata field: " + field)
+        person = explicit["subject"].strip()
+        condition = CONDITIONS.get(explicit["condition"])
+        if not condition or explicit["environment"] != environment:
+            raise ValueError("Metadata condition/environment disagrees with supported schema")
+        source = pseudonym(environment + "|" + explicit["recording"].strip(), "rec_")
+    else:
+        if not match:
+            raise ValueError("Ambiguous recording name; provide recording metadata")
+        person, condition = match.groups()
+        condition = CONDITIONS[condition]
+        # Collection tags are preserved as recording discriminators, never conditions.
+        tag = re.search(r"[-_\s]+(\d+(?:st|nd|rd|th))$", person)
+        collection = tag.group(1) if tag else ""
+        if tag:
+            person = person[:tag.start()].strip()
+        if not person:
+            raise ValueError("Empty subject label")
+        source_key = f"{person}|{environment}|{condition}"
+        source = pseudonym(source_key + ("|" + collection if collection else ""), "rec_")
+    if not re.fullmatch(r"\d+", PurePosixPath(filename).stem):
+        raise ValueError("Frame index must be a nonnegative integer")
     return {
         "person_id": pseudonym(person, "p_"), "recording_id": source,
         "source_recording_id": source, "environment": environment,
-        "condition": condition, "representation": representation, "frame_index": frame,
+        "condition": condition, "representation": representation,
+        "frame_index": int(PurePosixPath(filename).stem),
+        "recording_key": recording_key, "identity_reviewed": explicit is not None,
     }
+
+
+def asset_kind(path):
+    parts = {p.strip().casefold() for p in PurePosixPath(path).parts}
+    suffix = PurePosixPath(path).suffix.casefold()
+    if "original_data" in parts and suffix in {".mp4", ".mov"}:
+        return "original_video"
+    if suffix == ".csv" and any("keypoints" in p for p in parts):
+        return "pose_keypoints"
+    if parts & {"all_squash_gray_frames_cut", "all_tennis_data_gray_frames_cut"}:
+        return "provided_crop_split"
+    if "all_squash_data_rgb_frames_pose" in parts:
+        return "pose_overlay"
+    if suffix in {".pdf", ".txt", ".md"} or "__macosx" in parts or suffix == ".ds_store":
+        return "documentation_or_sidecar"
+    return None
 
 
 class FrameReader:
@@ -88,29 +132,53 @@ class FrameReader:
         self.close()
 
 
-def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=False):
+def zip_member_hash(archive, info):
+    digest = hashlib.sha256()
+    with archive.open(info) as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=False,
+          recording_metadata=None, require_metadata=False, expected_archives=None):
     root, out = Path(data_root).resolve(), Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     groups = {}
     unknown, archives, duplicates = [], [], 0
     suffixes = collections.Counter()
+    assets, recording_templates = [], {}
     zip_paths = sorted(root.glob("*.zip"))
 
     def add(ref, signature):
         nonlocal duplicates
         suffixes[PurePosixPath(ref["path"]).suffix.lower()] += 1
+        member_path = PurePosixPath(ref["path"])
+        if member_path.is_absolute() or ".." in member_path.parts:
+            unknown.append({"path": ref["path"], "reason": "Unsafe archive path"})
+            return
+        kind = asset_kind(ref["path"])
+        if kind:
+            assets.append({**ref, "kind": kind})
+            return
         if PurePosixPath(ref["path"]).suffix.lower() not in {".jpeg", ".jpg", ".png"}:
             unknown.append({"path": ref["path"], "reason": "unsupported file type"})
             return
         try:
-            meta = parse_frame(ref["path"], mappings)
+            meta = parse_frame(ref["path"], mappings, recording_metadata)
         except (ValueError, KeyError) as exc:
             unknown.append({"path": ref["path"], "reason": str(exc)})
             return
+        recording_templates[meta["recording_key"]] = {
+            "subject": meta["person_id"], "recording": meta["source_recording_id"],
+            "condition": meta["condition"], "environment": meta["environment"], "reviewed": False}
         key = meta["source_recording_id"] + "_" + meta["representation"]
         index = meta.pop("frame_index")
         if key not in groups:
             groups[key] = {**meta, "frames": {}}
+        if any(groups[key][field] != meta[field] for field in
+               ("person_id", "condition", "environment", "identity_reviewed")):
+            raise ValueError("Conflicting recording metadata: " + key)
         previous = groups[key]["frames"].get(index)
         if previous:
             if previous["fingerprint"] != signature:
@@ -130,7 +198,7 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
                 })
                 for info in infos:
                     # CRC inventory is cheap, not a cryptographic duplicate guarantee.
-                    signature = (hashlib.sha256(z.read(info)).hexdigest() if full_hash
+                    signature = (zip_member_hash(z, info) if full_hash
                                  else f"crc32:{info.CRC:08x}:{info.file_size}")
                     add({"archive": path.name, "path": info.filename}, signature)
     else:
@@ -143,7 +211,9 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
         for key, group in sorted(groups.items()):
             refs = [v for _, v in sorted(group.pop("frames").items())]
             indices = [r["index"] for r in refs]
-            flags = ["fps_unknown", "source_id_inferred_from_folder"]
+            flags = ["extracted_frame_fps_unverified"]
+            if not group["identity_reviewed"]:
+                flags.append("source_id_inferred_from_folder")
             if indices != list(range(indices[-1] + 1)):
                 flags.append("frame_index_gaps")
             if len({r.get("archive") for r in refs}) > 1:
@@ -161,12 +231,29 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
                 flags.append("inconsistent_dimensions")
             width, height = next(iter(sizes)) if len(sizes) == 1 else (None, None)
             rows.append({
-                **group, "sequence_id": key, "num_frames": len(refs), "fps": None,
+                **group, "sequence_id": key, "num_frames": len(refs), "fps": None, "reported_sensor_fps": 8.7,
                 "width": width, "height": height, "pose_path": None, "split": None,
                 "quality_flags": sorted(set(flags)), "frames": refs,
                 "content_fingerprint": object_hash([r["fingerprint"] for r in refs]),
             })
-    atomic_json(out / "inventory.json", {"schema_version": 1, "recordings": rows})
+    blockers = []
+    if unknown: blockers.append("unrecognized_files")
+    if read_errors: blockers.append("image_decode_errors")
+    if not rows: blockers.append("no_supported_frames")
+    if (require_metadata or any(r["environment"] == "outdoor" for r in rows)) and any(not r["identity_reviewed"] for r in rows):
+        blockers.append("recording_identity_review_required")
+    if expected_archives is not None:
+        expected = {f"EJUST-GAIT-Thermal-1_part_{i:03d}.zip" for i in range(1, expected_archives + 1)}
+        if {p.name for p in zip_paths} != expected:
+            blockers.append("archive_set_mismatch")
+    inventory = {"schema_version": 2, "recordings": rows, "training_blockers": blockers,
+                 "metadata_sha256": object_hash(recording_metadata or {}),
+                 "require_metadata": require_metadata}
+    target = out / "inventory.json"
+    if target.exists() and json.loads(target.read_text()) != inventory:
+        raise ValueError("Inventory changed. Use a new manifest directory; old inventories are immutable.")
+    atomic_json(target, inventory)
+    atomic_json(out / "recording_mapping.template.json", recording_templates)
     columns = ["sequence_id", "person_id", "source_recording_id", "representation", "condition",
                "environment", "num_frames", "width", "height", "fps", "quality_flags"]
     with (out / "dataset_manifest.csv").open("w", newline="") as f:
@@ -183,7 +270,12 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
             "conditions": dict(collections.Counter(r["condition"] for r in subset)),
         }
     summary = {
-        "schema_version": 1, "archives": archives, "representations": counts,
+        "schema_version": 2, "archives": archives, "representations": counts,
+        "training_blockers": blockers, "assets": assets,
+        "environment_counts": {e: len({r["person_id"] for r in rows if r["environment"] == e})
+                               for e in ("indoor", "outdoor")},
+        "cross_environment_identities": len({r["person_id"] for r in rows if r["environment"] == "indoor"}
+                                           & {r["person_id"] for r in rows if r["environment"] == "outdoor"}),
         "unique_identities": len({r["person_id"] for r in rows}),
         "unique_source_recordings": len({r["source_recording_id"] for r in rows}),
         "duplicate_paths_deduplicated": duplicates, "unknown_files": unknown,
@@ -210,7 +302,10 @@ def audit_markdown(summary):
         f"- Dekodierfehler in geprüften Bildern: {len(summary['decode_errors'])}",
         f"- Alle Bilder dekodiert: {summary['verified_all_images']}",
         f"- Fingerprints: {summary['fingerprint_mode']}",
-        "- FPS und native Sensorauflösung bleiben unbekannt; JPEG-Größe ist keine Sensorauflösung.",
+        "- README reports FLIR ONE, 160×120, 8.7 Hz; extracted-frame timing remains unverified.",
+        f"- Training blockers: {summary['training_blockers']}",
+        f"- Other documented assets (not training inputs): {len(summary['assets'])}",
+        f"- Identities by environment: {summary['environment_counts']}",
         "- Gray/RGB derselben Person/Bedingung/Umgebung erhalten dieselbe source_recording_id.",
         "- Namen und Originalpfade bleiben in gitignorierten Manifesten.",
         "- Kein Lizenztext in den bisher vorhandenen JPEG-Archiven; Dataset-Nutzungsbedingungen separat prüfen.", "",

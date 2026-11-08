@@ -10,10 +10,16 @@ export MPLCONFIGDIR="${MPLCONFIGDIR:-$XDG_CACHE_HOME/matplotlib}"
 export HF_HOME="${HF_HOME:-$XDG_CACHE_HOME/huggingface}"
 export TORCH_HOME="${TORCH_HOME:-$XDG_CACHE_HOME/torch}"
 mkdir -p "$WORK_ROOT" "$MANIFEST_ROOT" "$RUNS_ROOT"
-python scripts/audit_environment.py --storage "$WORK_ROOT" --out "$RUNS_ROOT/environment_audit.json"
+if [[ ! -e "$RUNS_ROOT/environment_audit.json" ]]; then
+  python scripts/audit_environment.py --storage "$WORK_ROOT" --out "$RUNS_ROOT/environment_audit.json"
+fi
+audit_args=(--strict)
+if [[ -n "${RECORDING_METADATA:-}" ]]; then audit_args+=(--metadata "$RECORDING_METADATA"); fi
+if [[ "${REQUIRE_RECORDING_METADATA:-0}" == 1 ]]; then audit_args+=(--require-metadata); fi
+if [[ -n "${EXPECTED_ARCHIVES:-}" ]]; then audit_args+=(--expected-archives "$EXPECTED_ARCHIVES"); fi
 python scripts/audit_dataset.py --data-root "$DATA_ROOT" --manifest-dir "$MANIFEST_ROOT" \
-  --full-hash --verify-images --out "$WORK_ROOT/dataset_audit.md"
-python scripts/prepare_data.py --config configs/data.yaml
+  --full-hash --verify-images "${audit_args[@]}" --out "$WORK_ROOT/dataset_audit.md"
+python scripts/prepare_data.py --config "${DATA_CONFIG:-configs/data.yaml}"
 python scripts/validate_data.py --out "$WORK_ROOT/data_validation.json"
 suite_exit=0
 python scripts/run_suite.py "$@" || suite_exit=$?

@@ -1,0 +1,10 @@
+# E17: fixed classical measurement recipe, no training or parameter selection.
+clip_length: 16
+eval_clips: 4
+camera:
+  background_margin: 15
+  max_corners: 200
+  min_tracks: 6
+  forward_backward_tolerance: 0.75
+  max_tracking_error: 20.0
+  translation_tolerance: 1.5

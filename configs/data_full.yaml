@@ -1,0 +1,5 @@
+extends: data.yaml
+# Independent full-release experiment, not a reproduction of the paper's 106/31 split.
+stratify_environment: true
+# Keep the 16-frame model comparison; 12 frames in the paper is a different protocol.
+minimum_clip_length: 16
