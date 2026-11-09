@@ -1,4 +1,5 @@
 id: base
+task: reid  # Legacy configs; the main C/B suites override this explicitly.
 seed: 42
 device: cuda
 runs_root: ${RUNS_ROOT}

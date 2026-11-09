@@ -22,6 +22,9 @@ from thermal_gait.data.splits import validate_splits
 from thermal_gait.evaluation.protocol import evaluate_embeddings, protocol_pairs
 from thermal_gait.models import build_model
 from thermal_gait.training.losses import model_loss
+from thermal_gait.training.conditions import (TARGETS, CLASS_NAMES, is_classification, ConditionBatchSampler,
+    ConditionHead, classification_loss, predict_probabilities, classification_metrics,
+    fit_centroids, centroid_probabilities)
 from thermal_gait.utils import BlockedExperiment, atomic_json, environment, file_hash, object_hash
 
 
@@ -69,10 +72,10 @@ def code_fingerprint():
     return {"sha256": object_hash(hashes), "files": hashes}
 
 
-def write_history(path, records):
+def write_history(path, records, score_name="val_mAP"):
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", newline="") as f:
-        output = csv.DictWriter(f, fieldnames=["epoch", "loss", "val_mAP", "lr"])
+        output = csv.DictWriter(f, fieldnames=["epoch", "loss", score_name, "lr"])
         output.writeheader()
         output.writerows(records)
     os.replace(temporary, path)
@@ -125,6 +128,22 @@ def read_data(cfg):
     subsets = {s: [r for r in rows if r["split"] == s] for s in ["train", "val", "test"]}
     if cfg["data"].get("train_conditions"):
         subsets["train"] = [r for r in subsets["train"] if r["condition"] in cfg["data"]["train_conditions"]]
+    if is_classification(cfg):
+        default_conditions = ['normal', 'bag'] if cfg['task'] == 'bag_classification' else list(TARGETS[cfg['task']])
+        conditions = cfg['data'].get('include_conditions', default_conditions)
+        if not conditions or set(conditions) - set(TARGETS[cfg['task']]):
+            raise ValueError('Unknown or empty classification condition selection')
+        subsets = {split: [r for r in rows if r['condition'] in conditions] for split, rows in subsets.items()}
+        required = set(TARGETS[cfg['task']][c] for c in conditions)
+        if required != set(CLASS_NAMES[cfg['task']].values()):
+            raise ValueError('Condition selection must include every target class')
+        for split, rows in subsets.items():
+            present = {TARGETS[cfg['task']][r['condition']] for r in rows}
+            if present != required:
+                raise BlockedExperiment(f'Missing target class in {split}')
+            if len({r['person_id'] for r in rows}) < 2:
+                raise BlockedExperiment(f'Need at least two people in {split} after condition filtering')
+        return subsets, file_hash(path)
     for split in ["val", "test"]:
         usable = False
         for _, gallery, queries, allowed in protocol_pairs(subsets[split], cfg["evaluation"]):
@@ -140,6 +159,7 @@ def dataset_for(rows, cfg, training=False, labels=None):
         rows, cfg["data"]["cache_root"], cfg["data"]["representation"],
         cfg["data"]["clip_length"], cfg["data"].get("stride", 1), training=training,
         eval_clips=cfg["data"].get("eval_clips", 4), labels=labels, seed=cfg["seed"],
+        label_field="condition" if is_classification(cfg) else "person_id",
     )
 
 
@@ -163,6 +183,12 @@ def extract_embeddings(model, dataset, cfg, device, bf16):
 
 def write_metrics(run_dir, metrics):
     atomic_json(run_dir / "metrics.json", metrics)
+    if metrics.get('task') in TARGETS:
+        with (run_dir / 'classification_by_class.csv').open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=['class', 'support', 'precision', 'recall', 'f1'])
+            writer.writeheader()
+            writer.writerows({'class': name, **values} for name, values in metrics['overall']['per_class'].items())
+        return
     with (run_dir / "metrics_by_condition.csv").open("w", newline="") as f:
         keys = ["comparison", "status", "rank1", "rank5", "mAP", "roc_auc", "eer", "valid_queries", "skipped_queries"]
         writer = csv.DictWriter(f, fieldnames=keys)
@@ -173,6 +199,13 @@ def write_metrics(run_dir, metrics):
 
 
 def run(cfg, resume=False, smoke=False):
+    if cfg.get('task', 'reid') not in {'reid', *TARGETS}:
+        raise ValueError('Unknown task')
+    classification = is_classification(cfg)
+    score_name = 'val_macro_f1' if classification else 'val_mAP'
+    score_metric = 'classification/validation_macro_f1' if classification else 'retrieval/validation_mAP'
+    if classification and cfg['training'].get('triplet_weight', 0) != 0:
+        raise ValueError('Classification uses cross-entropy only; set triplet_weight=0')
     for path in [cfg["runs_root"], cfg["data"]["manifest"], cfg["data"]["cache_root"]]:
         if re.search(r"\$\{[A-Za-z_]\w*\}", path):
             raise ValueError("Set RUNS_ROOT and CACHE_ROOT before running an experiment")
@@ -184,13 +217,14 @@ def run(cfg, resume=False, smoke=False):
         saved_cfg = yaml.safe_load((run_dir / "run_config.yaml").read_text())
         if object_hash(saved_cfg) != config_hash:
             raise ValueError("Resume configuration differs from the saved run")
-        if (run_dir / "latest.pt").exists():
+        if (run_dir / "source_snapshot.json").exists() and (run_dir / "data_provenance.json").exists():
             source_file = run_dir / "source_snapshot.json"
             if json.loads(source_file.read_text())["sha256"] != code_fingerprint()["sha256"]:
                 raise ValueError("Resume source code differs from the saved run")
             provenance = json.loads((run_dir / "data_provenance.json").read_text())
             if file_hash(cfg["data"]["manifest"]) != provenance["manifest_sha256"]:
                 raise ValueError("Resume dataset differs from the saved run")
+            read_data(cfg)  # Reject cache mutations before touching existing run artifacts.
     run_dir.mkdir(parents=True, exist_ok=True)
     # One process per run; stale locks after SIGKILL must be inspected and removed manually.
     lock_path = run_dir / ".running.lock"
@@ -237,9 +271,14 @@ def run(cfg, resume=False, smoke=False):
             torch.cuda.reset_peak_memory_stats(device)
         seed_everything(cfg["seed"], cfg["training"].get("deterministic", True))
         subsets, manifest_hash = read_data(cfg)
-        labels = {p: i for i, p in enumerate(sorted({r["person_id"] for r in subsets["train"]}))}
+        labels = TARGETS[cfg['task']] if classification else {
+            p: i for i, p in enumerate(sorted({r["person_id"] for r in subsets["train"]}))}
+        classes = len(set(labels.values()))
         atomic_json(run_dir / "data_provenance.json", {
-            "manifest_sha256": manifest_hash, "training_identities": labels,
+            "manifest_sha256": manifest_hash,
+            "task": cfg.get('task', 'reid'),
+            "label_mapping": labels,
+            "training_identities": sorted({r['person_id'] for r in subsets['train']}) if classification else labels,
             "recording_counts": {k: len(v) for k, v in subsets.items()},
             "protocol_sha256": object_hash(cfg["evaluation"]),
         })
@@ -251,18 +290,30 @@ def run(cfg, resume=False, smoke=False):
         model_cfg = dict(cfg["model"])
         if state and state["provenance"].get("resolved_revision"):
             model_cfg["revision"] = state["provenance"]["resolved_revision"]
-        model = build_model(model_cfg, len(labels), cfg["data"]["clip_length"], load_pretrained=state is None).to(device)
+        model = build_model(model_cfg, classes, cfg["data"]["clip_length"], load_pretrained=state is None).to(device)
+        if classification and model_cfg.get('condition_head_dim'):
+            model = ConditionHead(model, model_cfg['condition_head_dim'], classes).to(device)
         if state:
             model.provenance = state["provenance"]
         atomic_json(run_dir / "checkpoint_info.json", model.provenance)
         val_dataset = dataset_for(subsets["val"], cfg)
         test_dataset = dataset_for(subsets["test"], cfg)
         params = [p for p in model.parameters() if p.requires_grad]
+        centroids = None
+        if classification and not params:
+            train_features = extract_embeddings(model, dataset_for(subsets['train'], cfg), cfg, device, bf16)
+            centroids = fit_centroids(train_features, subsets['train'], cfg['task'])
+            np.savez_compressed(run_dir / 'class_centroids.npz', centroids=centroids)
+            val_features = extract_embeddings(model, val_dataset, cfg, device, bf16)
+            atomic_json(run_dir / 'validation_metrics.json', classification_metrics(
+                centroid_probabilities(val_features, centroids), subsets['val'], cfg['task']))
         if params:
             training = cfg["training"]
             train_dataset = dataset_for(subsets["train"], cfg, training=True, labels=labels)
-            sampler = IdentityBatchSampler(subsets["train"], training["identities_per_batch"],
-                                           training["recordings_per_identity"], training["steps_per_epoch"], cfg["seed"])
+            sampler = (ConditionBatchSampler(subsets['train'], training.get('batch_size', 8),
+                       training['steps_per_epoch'], cfg['seed'], labels) if classification else
+                       IdentityBatchSampler(subsets['train'], training['identities_per_batch'],
+                                           training['recordings_per_identity'], training['steps_per_epoch'], cfg['seed']))
             loader = DataLoader(train_dataset, batch_sampler=sampler, num_workers=cfg["data"].get("workers", 0),
                                 pin_memory=device.type == "cuda")
             optimizer_cls = {"adamw": torch.optim.AdamW, "adam": torch.optim.Adam, "sgd": torch.optim.SGD}[training["optimizer"]]
@@ -281,7 +332,7 @@ def run(cfg, resume=False, smoke=False):
             writer = SummaryWriter(str(run_dir / "tensorboard"), purge_step=first_epoch if state else None)
             history_path = run_dir / "training_history.csv"
             history = state.get("history", []) if state else []
-            write_history(history_path, history)
+            write_history(history_path, history, score_name)
             for epoch in range(first_epoch, first_epoch + 1 if smoke else training["epochs"]):
                 sampler.epoch = epoch
                 model.train()
@@ -300,7 +351,8 @@ def run(cfg, resume=False, smoke=False):
                     group_size = min(accumulation, total_batches - group_start)
                     with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=bf16):
                         output = model(x)
-                        loss, _ = model_loss(output, target, training)
+                        loss, _ = (classification_loss(output, target, training, classes) if classification else
+                                   model_loss(output, target, training))
                     if not torch.isfinite(loss):
                         raise FloatingPointError("Non-finite loss")
                     (loss / group_size).backward()
@@ -316,15 +368,20 @@ def run(cfg, resume=False, smoke=False):
                     if not torch.isfinite(check).all():
                         raise FloatingPointError("Non-finite smoke embeddings")
                     break
-                embeddings = extract_embeddings(model, val_dataset, cfg, device, bf16)
-                val_metrics = evaluate_embeddings(embeddings, subsets["val"], cfg["evaluation"])
-                score = val_metrics["selection_mAP"]
+                if classification:
+                    probabilities = predict_probabilities(model, val_dataset, cfg, device, bf16)
+                    val_metrics = classification_metrics(probabilities, subsets['val'], cfg['task'])
+                    score = val_metrics['overall']['macro_f1']
+                else:
+                    embeddings = extract_embeddings(model, val_dataset, cfg, device, bf16)
+                    val_metrics = evaluate_embeddings(embeddings, subsets["val"], cfg["evaluation"])
+                    score = val_metrics["selection_mAP"]
                 if score is None:
                     raise BlockedExperiment("Validation has no evaluable comparison")
                 improved = score > best_score
                 best_score = max(best_score, score)
                 scheduler.step()
-                history.append({"epoch": epoch, "loss": float(np.mean(losses)), "val_mAP": score, "lr": scheduler.get_last_lr()[0]})
+                history.append({"epoch": epoch, "loss": float(np.mean(losses)), score_name: score, "lr": scheduler.get_last_lr()[0]})
                 checkpoint = {
                     "model": model.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
                     "rng": rng_state(), "next_epoch": epoch + 1, "best_score": best_score,
@@ -335,20 +392,34 @@ def run(cfg, resume=False, smoke=False):
                     save_checkpoint(run_dir / "best.pt", checkpoint)
                     atomic_json(run_dir / "validation_metrics.json", val_metrics)
                 save_checkpoint(latest, checkpoint)
-                write_history(history_path, history)
+                write_history(history_path, history, score_name)
                 writer.add_scalar("loss/train", np.mean(losses), epoch)
-                writer.add_scalar("retrieval/validation_mAP", score, epoch)
+                writer.add_scalar(score_metric, score, epoch)
                 writer.flush()
-                print(f"{cfg['id']} epoch {epoch + 1}/{training['epochs']} loss={np.mean(losses):.4f} val_mAP={score:.4f}", flush=True)
+                print(f"{cfg['id']} epoch {epoch + 1}/{training['epochs']} loss={np.mean(losses):.4f} {score_name}={score:.4f}", flush=True)
             if not smoke:
                 model.load_state_dict(load_checkpoint(run_dir / "best.pt")["model"])
         if not smoke:
-            embeddings = extract_embeddings(model, test_dataset, cfg, device, bf16)
-            metrics = evaluate_embeddings(embeddings, subsets["test"], cfg["evaluation"],
-                                          cfg["evaluation"].get("bootstrap_repetitions", 1000), cfg["seed"])
-            if metrics["selection_mAP"] is None:
-                raise BlockedExperiment("Test evaluation has no valid comparison")
-            np.savez_compressed(run_dir / "test_embeddings.npz", embeddings=embeddings)
+            if classification:
+                if centroids is not None:
+                    features = extract_embeddings(model, test_dataset, cfg, device, bf16)
+                    probabilities = centroid_probabilities(features, centroids)
+                else:
+                    probabilities = predict_probabilities(model, test_dataset, cfg, device, bf16)
+                metrics = classification_metrics(probabilities, subsets['test'], cfg['task'])
+                np.savez_compressed(run_dir / 'test_probabilities.npz', probabilities=probabilities)
+                atomic_json(run_dir / 'test_predictions.json', [
+                    {'sequence_id': r['sequence_id'], 'person_id': r['person_id'],
+                     'condition': r['condition'], 'target': labels[r['condition']],
+                     'predicted': int(p.argmax()), 'probabilities': p.tolist()}
+                    for r, p in zip(subsets['test'], probabilities)])
+            else:
+                embeddings = extract_embeddings(model, test_dataset, cfg, device, bf16)
+                metrics = evaluate_embeddings(embeddings, subsets["test"], cfg["evaluation"],
+                                              cfg["evaluation"].get("bootstrap_repetitions", 1000), cfg["seed"])
+                if metrics["selection_mAP"] is None:
+                    raise BlockedExperiment("Test evaluation has no valid comparison")
+                np.savez_compressed(run_dir / "test_embeddings.npz", embeddings=embeddings)
             atomic_json(run_dir / "test_recordings.json", subsets["test"])
             write_metrics(run_dir, metrics)
         else:

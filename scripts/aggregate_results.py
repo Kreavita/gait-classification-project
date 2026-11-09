@@ -16,6 +16,7 @@ def main():
     args = p.parse_args()
     root, out = Path(args.runs_root), Path(args.out)
     rows, statuses, groups = [], [], defaultdict(list)
+    classification_rows, classification_groups = [], defaultdict(list)
     for status_file in sorted(root.rglob("status.json")):
         folder = status_file.parent
         status = json.loads(status_file.read_text())
@@ -30,6 +31,14 @@ def main():
         source = json.loads((folder / "source_snapshot.json").read_text())
         group_id = object_hash({"settings": settings, "manifest": status["manifest_sha256"],
                                 "source": source["sha256"], "pretraining": provenance})[:16]
+        if metrics.get('task') in {'condition_classification', 'bag_classification'}:
+            values = metrics['overall']
+            record = {'experiment': cfg['id'], 'task': metrics['task'], 'seed': cfg['seed'],
+                      'group_id': group_id, 'manifest_sha256': status['manifest_sha256'],
+                      **{k: values[k] for k in ('recordings', 'accuracy', 'balanced_accuracy', 'macro_f1')}}
+            classification_rows.append(record)
+            classification_groups[(cfg['id'], metrics['task'], group_id)].append(record)
+            continue
         for comparison, values in metrics["comparisons"].items():
             if values["status"] != "ok":
                 continue
@@ -60,7 +69,24 @@ def main():
         sda = f"{np.std(ap, ddof=1):.4f}" if len(values) > 1 else "n/a"
         lines.append(f"| {name} ({group}) | {condition} | {len(values)} | {np.mean(r1):.4f} ± {sd1} | {np.mean(ap):.4f} ± {sda} | {eligible} |")
     if not rows:
-        lines += ["", "Noch keine abgeschlossenen, auswertbaren Trainingsläufe vorhanden."]
+        lines += ["", "Keine abgeschlossenen Re-ID-Ergebnisse in diesem Run-Verzeichnis."]
+    if classification_rows:
+        with out.with_name('classification_summary.csv').open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(classification_rows[0]))
+            writer.writeheader()
+            writer.writerows(classification_rows)
+        lines += ['', '## Klassifikation', '',
+                  'Aufnahmeweise Auswertung; Checkpoint-Auswahl anhand Validation-Macro-F1.',
+                  'Bag-Hauptprotokoll: normal versus bag; fast wird ausgeschlossen. Keine Aussage über schnelle Personen mit Rucksack.', '',
+                  '| Experiment | Aufgabe | Gruppe | Seeds | Accuracy | Balanced Accuracy | Macro-F1 |',
+                  '|---|---|---|---:|---:|---:|---:|']
+        for (name, task, group), values in sorted(classification_groups.items()):
+            cells = []
+            for metric in ('accuracy', 'balanced_accuracy', 'macro_f1'):
+                scores = [r[metric] for r in values]
+                sd = f'{np.std(scores, ddof=1):.4f}' if len(scores) > 1 else 'n/a'
+                cells.append(f'{np.mean(scores):.4f} ± {sd}')
+            lines.append(f'| {name} | {task} | {group} | {len(values)} | ' + ' | '.join(cells) + ' |')
     lines += ["", "| Lauf | Status | Grund |", "|---|---|---|"]
     lines.extend(f"| {name} | {status} | {reason.replace('|', '/').replace(chr(10), ' ')} |" for name, status, reason in statuses)
     lines += ["", "Identische group_id bedeutet gleiche Daten, Hyperparameter und Auswertung (Seed ausgenommen).",

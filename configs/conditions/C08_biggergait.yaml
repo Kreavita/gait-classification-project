@@ -1,0 +1,12 @@
+extends: ../experiments/E08_biggergait.yaml
+id: C08_biggergait
+task: condition_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 4
+data:
+  include_conditions:
+  - normal
+  - bag
+  - fast

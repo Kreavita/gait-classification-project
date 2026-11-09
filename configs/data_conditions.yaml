@@ -1,0 +1,3 @@
+extends: data_full.yaml
+# Keep people with incomplete walking-condition coverage; check class coverage per split instead.
+required_conditions: []

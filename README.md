@@ -1,6 +1,6 @@
 # Thermal gait experiments
 
-Thermal gait recognition experiments on EJUST-GAIT-Thermal-1. Evaluation uses person-disjoint training and test sets.
+PyTorch experiments for classifying normal walking, walking with a backpack, and fast walking in thermal recordings of people held out from training. Binary backpack classification and person re-identification use separate evaluation protocols.
 
 ## Setup
 
@@ -21,5 +21,6 @@ See the full-dataset guide for audit and preparation commands.
 - [Dependencies and upstream sources](docs/sources.md)
 - [Dataset access](docs/dataset_download.md)
 - [Full-dataset import](docs/full_dataset.md)
+- [Classification protocols](docs/classification.md)
 - [Retrieval evaluation](docs/evaluation_protocol.md)
 - [Classical motion measurement](docs/classical_speed.md)

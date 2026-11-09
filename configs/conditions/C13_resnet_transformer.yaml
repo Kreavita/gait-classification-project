@@ -1,0 +1,12 @@
+extends: ../experiments/E13_resnet_transformer.yaml
+id: C13_resnet_transformer
+task: condition_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 8
+data:
+  include_conditions:
+  - normal
+  - bag
+  - fast

@@ -1,0 +1,17 @@
+runs_root: ${RUNS_ROOT}
+experiments:
+- configs/bag/B00_mean_silhouette.yaml
+- configs/bag/B01_gaitbase.yaml
+- configs/bag/B03_deepgaitv2_p3d.yaml
+- configs/bag/B04_resnet_gru.yaml
+- configs/bag/B12_resnet_xlstm.yaml
+- configs/bag/B13_resnet_transformer.yaml
+- configs/bag/B07_videomae_frozen.yaml
+- configs/bag/B07b_videomae_finetune.yaml
+- configs/bag/B02_gaitpart.yaml
+- configs/bag/B06_gaitgl.yaml
+- configs/bag/B08a_dinov2_thermal.yaml
+- configs/bag/B08_biggergait.yaml
+- configs/bag/B09_foundationgait.yaml
+- configs/bag/B15_static_thermal.yaml
+- configs/bag/B16_background.yaml

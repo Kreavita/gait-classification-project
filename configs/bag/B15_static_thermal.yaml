@@ -1,0 +1,11 @@
+extends: ../experiments/E15_static_thermal.yaml
+id: B15_static_thermal
+task: bag_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 8
+data:
+  include_conditions:
+  - normal
+  - bag

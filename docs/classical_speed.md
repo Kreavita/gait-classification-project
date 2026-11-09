@@ -2,6 +2,12 @@
 
 Die Messung verwendet die Originalsequenzen. Die synthetischen Tests prüfen die Bewegungsberechnung.
 
+Zusätzlich kann `scripts/classify_speed.py` die Messwerte als skalaren
+Klassifikator für normal/bag/fast oder normal/bag verwenden. Dabei werden
+Normalisierung und Klassenmittel ausschließlich auf Training geschätzt.
+Anleitung und Grenzen: [classification.md](classification.md#classical-motion-diagnostic).
+Die folgenden Re-ID-Vergleiche bleiben ein separates Nebenexperiment.
+
 ## Start auf dem Trainingsrechner
 
 Mit dem aktualisierten Projektstand und der bestehenden Umgebung:

@@ -1,0 +1,12 @@
+extends: ../experiments/E16_background.yaml
+id: C16_background
+task: condition_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 8
+data:
+  include_conditions:
+  - normal
+  - bag
+  - fast

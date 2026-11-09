@@ -1,5 +1,10 @@
 # Full-release import after reading the dataset README
 
+The default task is now normal/bag/fast classification (C-series). Binary bag
+classification excludes fast (B-series); person Re-ID remains available through
+`--task reid`. See [classification.md](classification.md) for targets, limitations
+and commands. Historical E-series metrics are not condition-classification results.
+
 The old pilot reports describe only the three audited ZIPs. They are historical
 results, not a validation of the full release.
 
@@ -96,21 +101,24 @@ The full config stratifies identities by their environment membership, keeping
 all records of each identity together. Each stratum must contain at least six
 eligible identities; otherwise a specific reviewed split protocol is needed.
 Ratios are approximately 70/15/15 with seed 42; the split stays fixed across
-training seeds. Gender stratification is not inferred from names. Environment
-counts and genuine gallery/probe coverage are reported per split. Indoor/outdoor
+training seeds. Gender stratification is not inferred from names. Environment and condition
+counts are reported per split; Re-ID also reports genuine gallery/probe coverage. Indoor/outdoor
 re-identification remains unavailable without shared verified identities;
 training on one environment and testing on different people in another is a
 separate domain-generalization experiment, not same-person cross-environment retrieval.
 
-Quality segmentation and the normal/bag/fast cohort requirement are retained as
-explicit experimental choices, not attributed to the paper. Source frame gaps
+Quality segmentation remains an explicit experimental choice, not attributed
+to the paper. Classification uses `data_conditions.yaml`: incomplete condition
+coverage per person is allowed, but every target class must exist in each split.
+The original complete-normal/bag/fast cohort rule remains only in `data_full.yaml`
+for the separate Re-ID workflow. These recipes require separate caches. Source frame gaps
 no longer reject an entire recording: only genuinely contiguous windows may be
 sampled; a recording without a valid 16-frame window is still rejected. Inspect
 outdoor QC sheets because the indoor-tested segmentation may not transfer.
 
 The paper describes 12-frame grayscale 128×128 clips and 106/31 train/test
 subjects. Our 16-frame model comparison, validation split, foreground cropping,
-cosine retrieval and 30×50 training batches are a different protocol. We do not
+task-specific classification/retrieval and 30×50 training batches are a different protocol. We do not
 change pretrained video models to 12 frames without a separate experiment, and
 we do not present this pipeline as reproduction of the reported paper scores.
 Training duration does not automatically scale with subject count.

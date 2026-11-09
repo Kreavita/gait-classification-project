@@ -19,8 +19,8 @@ if [[ "${REQUIRE_RECORDING_METADATA:-0}" == 1 ]]; then audit_args+=(--require-me
 if [[ -n "${EXPECTED_ARCHIVES:-}" ]]; then audit_args+=(--expected-archives "$EXPECTED_ARCHIVES"); fi
 python scripts/audit_dataset.py --data-root "$DATA_ROOT" --manifest-dir "$MANIFEST_ROOT" \
   --full-hash --verify-images "${audit_args[@]}" --out "$WORK_ROOT/dataset_audit.md"
-python scripts/prepare_data.py --config "${DATA_CONFIG:-configs/data.yaml}"
-python scripts/validate_data.py --out "$WORK_ROOT/data_validation.json"
+python scripts/prepare_data.py --config "${DATA_CONFIG:-configs/data_conditions.yaml}"
+python scripts/validate_data.py --config "${VALIDATION_CONFIG:-configs/conditions/C12_resnet_xlstm.yaml}" --out "$WORK_ROOT/data_validation.json"
 suite_exit=0
 python scripts/run_suite.py "$@" || suite_exit=$?
 python scripts/aggregate_results.py --runs-root "$RUNS_ROOT" --out "$WORK_ROOT/results_report.md"

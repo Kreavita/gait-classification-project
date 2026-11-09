@@ -1,0 +1,11 @@
+extends: ../experiments/E01_gaitbase.yaml
+id: B01_gaitbase
+task: bag_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 8
+data:
+  include_conditions:
+  - normal
+  - bag

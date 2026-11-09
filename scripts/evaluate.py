@@ -1,4 +1,4 @@
-"""Recompute metrics from saved recording embeddings without retraining."""
+"""Recompute metrics from saved recording embeddings or probabilities."""
 import argparse
 import json
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import _bootstrap  # noqa: F401
 from thermal_gait.evaluation.protocol import evaluate_embeddings
+from thermal_gait.training.conditions import is_classification, classification_metrics
 from thermal_gait.utils import atomic_json, load_config
 
 
@@ -16,11 +17,17 @@ def main():
     args = p.parse_args()
     root = Path(args.run_dir)
     cfg = load_config(root / "run_config.yaml")
-    protocol = load_config(args.protocol) if args.protocol else cfg["evaluation"]
-    with np.load(root / "test_embeddings.npz", allow_pickle=False) as data:
-        embeddings = data["embeddings"]
     rows = json.loads((root / "test_recordings.json").read_text())
-    metrics = evaluate_embeddings(embeddings, rows, protocol, protocol.get("bootstrap_repetitions", 1000), cfg["seed"])
+    if is_classification(cfg):
+        if args.protocol:
+            p.error('Classification uses the saved target mapping; --protocol is for Re-ID')
+        with np.load(root / 'test_probabilities.npz', allow_pickle=False) as data:
+            metrics = classification_metrics(data['probabilities'], rows, cfg['task'])
+    else:
+        protocol = load_config(args.protocol) if args.protocol else cfg['evaluation']
+        with np.load(root / 'test_embeddings.npz', allow_pickle=False) as data:
+            embeddings = data['embeddings']
+        metrics = evaluate_embeddings(embeddings, rows, protocol, protocol.get('bootstrap_repetitions', 1000), cfg['seed'])
     atomic_json(root / "reevaluation.json", metrics)
     print(root / "reevaluation.json")
 

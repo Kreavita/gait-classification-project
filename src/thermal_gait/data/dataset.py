@@ -14,10 +14,11 @@ from thermal_gait.data.prepare import valid_starts
 class ClipDataset(Dataset):
     """Training windows or deterministic evaluation clips; tensors are T,C,H,W."""
     def __init__(self, rows, cache_root, representation, clip_length, stride=1,
-                 training=False, eval_clips=4, labels=None, seed=42):
+                 training=False, eval_clips=4, labels=None, seed=42, label_field="person_id"):
         self.rows, self.root, self.representation = rows, Path(cache_root), representation
         self.length, self.stride, self.training, self.seed = clip_length, stride, training, seed
         self.labels, self.eval_clips = labels or {}, eval_clips
+        self.label_field = label_field
         self.epoch = 0
         self.starts = [valid_starts(row["frame_indices"], clip_length, stride) for row in rows]
         missing = [r["sequence_id"] for r, starts in zip(rows, self.starts) if len(starts) == 0]
@@ -47,7 +48,7 @@ class ClipDataset(Dataset):
         with np.load(self.root / row["cache_path"], allow_pickle=False) as data:
             array = data[self.representation][indices].copy()
         tensor = torch.from_numpy(array).float().unsqueeze(1) / 255.0
-        return {"frames": tensor, "label": self.labels.get(row["person_id"], -1), "row_index": row_index}
+        return {"frames": tensor, "label": self.labels.get(row[self.label_field], -1), "row_index": row_index}
 
 
 class IdentityBatchSampler(Sampler):

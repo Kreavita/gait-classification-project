@@ -1,17 +1,17 @@
 runs_root: ${RUNS_ROOT}
 experiments:
-  - configs/experiments/E00_mean_silhouette.yaml
-  - configs/experiments/E01_gaitbase.yaml
-  - configs/experiments/E03_deepgaitv2_p3d.yaml
-  - configs/experiments/E04_resnet_gru.yaml
-  - configs/experiments/E12_resnet_xlstm.yaml
-  - configs/experiments/E13_resnet_transformer.yaml
-  - configs/experiments/E07_videomae_frozen.yaml
-  - configs/experiments/E07b_videomae_finetune.yaml
-  - configs/experiments/E02_gaitpart.yaml
-  - configs/experiments/E06_gaitgl.yaml
-  - configs/experiments/E08a_dinov2_thermal.yaml
-  - configs/experiments/E08_biggergait.yaml
-  - configs/experiments/E09_foundationgait.yaml
-  - configs/experiments/E15_static_thermal.yaml
-  - configs/experiments/E16_background.yaml
+- configs/conditions/C00_mean_silhouette.yaml
+- configs/conditions/C01_gaitbase.yaml
+- configs/conditions/C03_deepgaitv2_p3d.yaml
+- configs/conditions/C04_resnet_gru.yaml
+- configs/conditions/C12_resnet_xlstm.yaml
+- configs/conditions/C13_resnet_transformer.yaml
+- configs/conditions/C07_videomae_frozen.yaml
+- configs/conditions/C07b_videomae_finetune.yaml
+- configs/conditions/C02_gaitpart.yaml
+- configs/conditions/C06_gaitgl.yaml
+- configs/conditions/C08a_dinov2_thermal.yaml
+- configs/conditions/C08_biggergait.yaml
+- configs/conditions/C09_foundationgait.yaml
+- configs/conditions/C15_static_thermal.yaml
+- configs/conditions/C16_background.yaml

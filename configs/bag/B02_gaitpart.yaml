@@ -1,0 +1,13 @@
+extends: ../experiments/E02_gaitpart.yaml
+id: B02_gaitpart
+task: bag_classification
+training:
+  triplet_weight: 0.0
+  ce_weight: 1.0
+  batch_size: 8
+data:
+  include_conditions:
+  - normal
+  - bag
+model:
+  condition_head_dim: 2048
