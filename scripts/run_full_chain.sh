@@ -22,6 +22,7 @@ case "$task" in
   all) export DATA_CONFIG=configs/data_conditions.yaml; export VALIDATION_CONFIG=configs/conditions/C12_resnet_xlstm.yaml ;;
   *) echo 'Unknown task; use conditions, bag, reid or all' >&2; exit 2 ;;
 esac
+# Validate 57 source parts via extraction catalogs or fallback ZIPs.
 export EXPECTED_ARCHIVES=57
 export LABEL_POLICY_CONFIG="${LABEL_POLICY_CONFIG:-configs/dataset_labels_v1.json}"
 export REQUIRE_RECORDING_METADATA="${REQUIRE_RECORDING_METADATA:-0}"

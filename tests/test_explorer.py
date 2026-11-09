@@ -105,9 +105,9 @@ def test_extraction_is_resumable_and_used_by_readers(sample, monkeypatch):
     monkeypatch.setenv('EXTRACTED_ROOT',str(out))
     # Both frame and original-video reads work without opening the original ZIP.
     (root/'part.zip').rename(root/'temporarily_unavailable.zip')
+    extract(root,out,audit)
     with FrameReader(root) as reader:
         assert reader.read(row['frames'][0]).size == (40,50)
-        assert not reader.archives
     app = Explorer(root,inv,audit)
     with app.member(next(iter(app.assets.values()))) as (stream,size):
         assert stream.read() == b'0123456789abcdef'

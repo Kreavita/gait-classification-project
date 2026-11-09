@@ -24,7 +24,7 @@ def test_selector_is_narrow_and_does_not_assume_identity():
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='FFmpeg not installed')
-def test_synthetic_video_preview_preserves_archive_and_refuses_overwrite(tmp_path):
+def test_synthetic_video_preview_preserves_archive_and_refuses_overwrite(tmp_path, monkeypatch):
     source = tmp_path / 'source.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=128x96:r=10',
                     '-t', '0.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(source)], check=True)
@@ -46,3 +46,14 @@ def test_synthetic_video_preview_preserves_archive_and_refuses_overwrite(tmp_pat
     assert archive_path.read_bytes() == before
     with pytest.raises(FileExistsError):
         review.render(tmp_path, audit, out)
+    extracted = tmp_path / 'extracted'
+    primary = extracted / asset['archive'] / asset['path']
+    primary.parent.mkdir(parents=True)
+    primary.write_bytes(source.read_bytes())
+    monkeypatch.setenv('EXTRACTED_ROOT', str(extracted))
+    archive_path.unlink()
+    def no_temporary_copy(*args, **kwargs):
+        raise AssertionError('Already extracted videos must be read directly')
+    monkeypatch.setattr(review.tempfile, 'TemporaryDirectory', no_temporary_copy)
+    review.render(tmp_path, audit, tmp_path / 'review_primary')
+    assert primary.read_bytes() == source.read_bytes()

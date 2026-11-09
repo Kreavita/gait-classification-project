@@ -16,6 +16,12 @@ import subprocess
 import tempfile
 import zipfile
 import sys
+from contextlib import ExitStack
+
+if __name__ == '__main__':
+    import _bootstrap  # noqa: F401
+from thermal_gait.data.storage import disk_source, open_source
+from thermal_gait.utils import file_hash
 
 
 def select_videos(audit, selection=None):
@@ -56,11 +62,8 @@ def render(data_root, audit_path, out, selection=None):
             path = PurePosixPath(value)
             if path.is_absolute() or '..' in path.parts:
                 raise ValueError('Unsafe archive/member path')
-        archive_path = (data_root / asset['archive']).resolve()
-        if not archive_path.is_relative_to(data_root.resolve()):
-            raise ValueError('Archive outside DATA_ROOT')
-        with zipfile.ZipFile(archive_path) as archive:
-            archive.getinfo(asset['path'])
+        with open_source(data_root, asset):
+            pass
     out.mkdir(parents=True, exist_ok=False)
     manifest = {'status': 'running', 'audit_sha256': hashlib.sha256(audit_path.read_bytes()).hexdigest(),
                 'selection_is_identity_proof': False, 'videos': []}
@@ -74,14 +77,14 @@ def render(data_root, audit_path, out, selection=None):
         for index, asset in enumerate(assets, 1):
             filename = f'video_{index:02d}.mp4'
             print(f'[{index}/{len(assets)}] Rendering {PurePosixPath(asset["path"]).name}', flush=True)
-            with tempfile.TemporaryDirectory(prefix='.source-', dir=out) as temporary:
-                source = Path(temporary) / ('source' + PurePosixPath(asset['path']).suffix)
-                digest = hashlib.sha256()
-                with zipfile.ZipFile(data_root / asset['archive']) as archive:
-                    with archive.open(asset['path']) as reader, source.open('xb') as writer:
-                        while chunk := reader.read(1024 * 1024):
-                            digest.update(chunk)
-                            writer.write(chunk)
+            with ExitStack() as stack:
+                source = disk_source(data_root, asset)
+                if source is None:
+                    temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix='.source-', dir=out))
+                    source = Path(temporary) / ('source' + PurePosixPath(asset['path']).suffix)
+                    with open_source(data_root, asset) as (reader, _), source.open('xb') as writer:
+                        shutil.copyfileobj(reader, writer, 1024 * 1024)
+                digest = file_hash(source)
                 source_probe = probe(source)
                 subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
                                 '-i', str(source), '-map', '0:v:0', '-an',
@@ -90,7 +93,7 @@ def render(data_root, audit_path, out, selection=None):
                                 '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(out / filename)], check=True)
                 output_probe = probe(out / filename)
                 manifest['videos'].append({**asset, 'preview': filename,
-                                           'source_sha256': digest.hexdigest(),
+                                           'source_sha256': digest,
                                            'source_probe': source_probe, 'preview_probe': output_probe})
                 save()
         cards = []

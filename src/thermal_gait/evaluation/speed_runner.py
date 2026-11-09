@@ -13,6 +13,7 @@ import numpy as np
 import yaml
 
 from thermal_gait.data.audit import FrameReader
+from thermal_gait.data.storage import source_exists
 from thermal_gait.data.splits import validate_splits
 from thermal_gait.data.prepare import preprocessing_version
 from thermal_gait.data.prepare import representation_starts
@@ -185,7 +186,7 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
         for index in {i for window in windows for i in window}:
             ref = refs[index]
             path = data_root / (ref["archive"] or ref["path"])
-            if not path.is_file():
+            if not source_exists(data_root, ref):
                 raise FileNotFoundError(f"Original frames required before crop/resize; missing {path}")
         cache_path = cache_root / row["cache_path"]
         if file_hash(cache_path) != row["cache_sha256"]:
@@ -196,6 +197,7 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
     method_files = [Path(__file__), Path(__file__).with_name("speed.py"),
                     Path(__file__).with_name("protocol.py"), Path(__file__).with_name("metrics.py"),
                     Path(__file__).parents[1] / "data/prepare.py", Path(__file__).parents[1] / "data/audit.py",
+                    Path(__file__).parents[1] / "data/storage.py",
                     Path(__file__).parents[1] / "data/splits.py"]
     atomic_json(out / "provenance.json", {
         "method": "E17 classical image-plane centroid speed v1", "config": config, "protocol": protocol,

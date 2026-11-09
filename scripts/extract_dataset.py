@@ -45,13 +45,32 @@ def extract(data_root, out, audit_path):
             saved = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
             if saved and saved['archive_sha256'] != a['sha256']:
                 raise ValueError('Archive changed; use a new extraction root')
+            known = saved.get('files', {})
+            if saved.get('complete'):
+                if a.get('files') is not None and len(known) != a['files']:
+                    raise ValueError('Extraction inventory is incomplete: ' + name)
+                missing = []
+                for member, entry in known.items():
+                    path = destination(target, member)
+                    if not path.is_file():
+                        missing.append(member)
+                    elif path.stat().st_size != entry['size'] or file_hash(path) != entry['sha256']:
+                        raise ValueError('Existing extracted file differs; refusing overwrite: ' + str(path))
+                if not missing:
+                    atomic_json(manifest_path, {**saved, 'archive': a})
+                    print(f'[{number}/{len(archives)}] {name}: extracted files verified, ZIP not needed', flush=True)
+                    continue
+            if not source.is_file():
+                raise FileNotFoundError('Missing extracted files/catalog and no ZIP fallback: ' + name)
             if file_hash(source) != a['sha256']:
                 raise ValueError('Archive does not match audit: ' + name)
-            known = saved.get('files', {})
             with zipfile.ZipFile(source) as z:
                 infos = [i for i in z.infolist() if not i.is_dir()]
                 if len({i.filename for i in infos}) != len(infos):
                     raise ValueError('Duplicate paths within archive')
+                def save(complete):
+                    atomic_json(manifest_path, {'archive_sha256': a['sha256'], 'archive': a,
+                        'member_order': [i.filename for i in infos], 'complete': complete, 'files': known})
                 for info in infos:
                     destination(target, info.filename)
                     if stat.S_ISLNK(info.external_attr >> 16):
@@ -80,8 +99,8 @@ def extract(data_root, out, audit_path):
                     finally:
                         Path(temporary).unlink(missing_ok=True)
                     if (i + 1) % 1000 == 0:
-                        atomic_json(manifest_path, {'archive_sha256': a['sha256'], 'complete': False, 'files': known})
-                atomic_json(manifest_path, {'archive_sha256': a['sha256'], 'complete': True, 'files': known})
+                        save(False)
+                save(True)
     finally:
         lock.unlink(missing_ok=True)
     print(f'Extraction verified. Set EXTRACTED_ROOT="{out}"', flush=True)

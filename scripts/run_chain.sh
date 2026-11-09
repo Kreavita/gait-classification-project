@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${DATA_ROOT:?Set DATA_ROOT to the directory containing all dataset ZIP parts}"
+: "${DATA_ROOT:?Set DATA_ROOT to the ZIP fallback directory or extracted dataset root}"
 : "${WORK_ROOT:?Set WORK_ROOT to persistent Coder storage}"
 export CACHE_ROOT="${CACHE_ROOT:-$WORK_ROOT/cache_v1}"
 export MANIFEST_ROOT="${MANIFEST_ROOT:-$WORK_ROOT/manifests}"

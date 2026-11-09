@@ -26,6 +26,7 @@ from thermal_gait.data.audit import FrameReader
 from thermal_gait.data.prepare import preprocess_frame, representation_starts
 from thermal_gait.evaluation.speed import foreground_geometry
 from thermal_gait.utils import load_config, file_hash
+from thermal_gait.data.storage import open_source
 
 WEB = Path(__file__).parent / 'web'
 STAGES = ('raw', 'overlay', 'live_thermal', 'live_silhouette', 'live_context',
@@ -139,22 +140,8 @@ class Explorer:
     @contextmanager
     def member(self, asset):
         self.validate_ref(asset)
-        extracted_root = os.environ.get('EXTRACTED_ROOT')
-        if extracted_root and asset.get('archive'):
-            extracted = safe_path(Path(extracted_root).expanduser(), asset['archive'] + '/' + asset['path'])
-            if extracted.is_file():
-                with extracted.open('rb') as stream:
-                    yield stream, extracted.stat().st_size
-                return
-        if asset.get('archive'):
-            with zipfile.ZipFile(safe_path(self.root, asset['archive'])) as z:
-                info = z.getinfo(asset['path'])
-                with z.open(info) as stream:
-                    yield stream, info.file_size
-        else:
-            path = safe_path(self.root, asset['path'])
-            with path.open('rb') as stream:
-                yield stream, path.stat().st_size
+        with open_source(self.root, asset) as source:
+            yield source
 
     def cached_array(self, p, stage):
         path = safe_path(self.cache_root, p['cache_path'])
@@ -202,8 +189,6 @@ class Explorer:
         else:
             with self.lock:
                 picture = self.reader.read(ref)
-                while len(self.reader.archives) > 8:
-                    self.reader.archives.pop(next(iter(self.reader.archives))).close()
             if stage.startswith('live_'):
                 result, reason = preprocess_frame(picture, self.pre)
                 if result is None:

@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from thermal_gait.utils import atomic_json, file_hash, object_hash
+from thermal_gait.data.storage import open_source, extracted_root, extraction_catalog, within
 
 REPRESENTATIONS = {
     "all_squash_data_gray_frames_1": ("indoor", "gray"),
@@ -104,22 +105,10 @@ class FrameReader:
         self.root = Path(root)
         extracted_root = extracted_root or os.environ.get('EXTRACTED_ROOT')
         self.extracted_root = Path(extracted_root).expanduser().resolve() if extracted_root else None
-        self.archives = {}
 
     def read(self, ref):
-        if ref.get("archive"):
-            name = ref["archive"]
-            extracted = (self.extracted_root / name / ref['path']).resolve() if self.extracted_root else None
-            if extracted and not extracted.is_relative_to(self.extracted_root):
-                raise ValueError('Extracted frame path escapes root')
-            if extracted and extracted.is_file():
-                data = extracted.read_bytes()
-            else:
-                if name not in self.archives:
-                    self.archives[name] = zipfile.ZipFile(self.root / name)
-                data = self.archives[name].read(ref["path"])
-        else:
-            data = (self.root / ref["path"]).read_bytes()
+        with open_source(self.root, ref, self.extracted_root) as (stream, _):
+            data = stream.read()
         fingerprint = ref.get("fingerprint")
         if fingerprint:
             actual = (f"crc32:{zlib.crc32(data):08x}:{len(data)}" if fingerprint.startswith("crc32:")
@@ -130,9 +119,7 @@ class FrameReader:
             return image.convert("RGB").copy()
 
     def close(self):
-        for z in self.archives.values():
-            z.close()
-        self.archives.clear()
+        pass  # Source handles are scoped to each fallback read; no archive/content cache.
 
     def __enter__(self):
         return self
@@ -170,7 +157,11 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
     unknown, archives, duplicates = [], [], 0
     suffixes = collections.Counter()
     assets, recording_templates = [], {}
-    zip_paths = sorted(root.glob("*.zip"))
+    zip_paths = sorted(p for p in root.glob('*.zip') if p.is_file())
+    primary = extracted_root(root)
+    catalogs = extraction_catalog(primary)
+    full_hash = full_hash or bool(catalogs)
+    source_checks = {'extracted_files': 0, 'zip_members': 0}
 
     def add(ref, signature):
         nonlocal duplicates
@@ -213,8 +204,51 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
             return
         groups[key]["frames"][index] = {**ref, "index": index, "fingerprint": signature}
 
-    if zip_paths:
-        for path in zip_paths:
+    logical_archives = sorted(set(catalogs) | {p.name for p in zip_paths})
+    prior_audit = json.loads((out / 'audit.json').read_text()) if (out / 'audit.json').exists() else {}
+    prior_archives = {a['name']: a for a in prior_audit.get('archives', [])}
+    if logical_archives:
+        for name in logical_archives:
+            path = within(root, name)
+            state = catalogs.get(name, {})
+            if state.get('complete'):
+                expected = state['files']
+                archive_meta = state.get('archive', prior_archives.get(name, {}))
+                if archive_meta and (archive_meta.get('sha256') != state['archive_sha256'] or
+                                     archive_meta.get('files', len(expected)) != len(expected)):
+                    raise ValueError('Extraction catalog disagrees with archive provenance: ' + name)
+                archives.append({'name': name, 'files': len(expected), 'sha256': state['archive_sha256'],
+                                 'compressed_bytes': archive_meta.get('compressed_bytes'),
+                                 'uncompressed_bytes': sum(v['size'] for v in expected.values())})
+                order = state.get('member_order', list(expected))
+                if len(order) != len(expected) or set(order) != set(expected):
+                    raise ValueError('Extraction member order is incomplete')
+                for member in order:
+                    spec = expected[member]
+                    target = within(primary, name + '/' + member)
+                    ref = {'archive': name, 'path': member}
+                    if target.is_file():
+                        signature = file_hash(target)
+                        size = target.stat().st_size
+                        source_checks['extracted_files'] += 1
+                    else:
+                        with open_source(root, ref) as (stream, size):
+                            digest = hashlib.sha256()
+                            while chunk := stream.read(1024 * 1024):
+                                digest.update(chunk)
+                            signature = digest.hexdigest()
+                        source_checks['zip_members'] += 1
+                    if size != spec['size'] or signature != spec['sha256']:
+                        raise ValueError('Extracted/fallback file differs from verified provenance: ' + member)
+                    add(ref, signature)
+                folder = within(primary, name)
+                if folder.exists():
+                    for extra in folder.rglob('*'):
+                        if extra.is_file() and extra.relative_to(folder).as_posix() not in expected:
+                            unknown.append({'path': str(extra.relative_to(primary)), 'reason': 'not in extraction inventory'})
+                continue
+            if not path.is_file():
+                raise FileNotFoundError('Incomplete extraction and no ZIP fallback: ' + name)
             with zipfile.ZipFile(path) as z:
                 infos = [i for i in z.infolist() if not i.is_dir()]
                 archives.append({
@@ -226,6 +260,7 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
                     # CRC inventory is cheap, not a cryptographic duplicate guarantee.
                     signature = (zip_member_hash(z, info) if full_hash
                                  else f"crc32:{info.CRC:08x}:{info.file_size}")
+                    source_checks['zip_members'] += 1
                     add({"archive": path.name, "path": info.filename}, signature)
     else:
         for path in sorted(root.rglob("*")):
@@ -270,7 +305,7 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
         blockers.append("recording_identity_review_required")
     if expected_archives is not None:
         expected = {f"EJUST-GAIT-Thermal-1_part_{i:03d}.zip" for i in range(1, expected_archives + 1)}
-        if {p.name for p in zip_paths} != expected:
+        if set(logical_archives) != expected:
             blockers.append("archive_set_mismatch")
     inventory = {"schema_version": 2, "recordings": rows, "training_blockers": blockers,
                  "metadata_sha256": object_hash(recording_metadata or {}),
@@ -300,6 +335,7 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
         }
     summary = {
         "schema_version": 2, "archives": archives, "representations": counts,
+        "source_checks": source_checks,
         "identity_policy": label_policy['mode'] if label_policy else 'reviewed_metadata_or_legacy_indoor_labels',
         "identity_alias_recordings": sum(r.get('identity_alias_applied', False) for r in rows),
         "identity_unreviewed_recordings": sum(not r['identity_reviewed'] for r in rows),
@@ -334,6 +370,8 @@ def audit_markdown(summary):
         f"- Dekodierfehler in geprüften Bildern: {len(summary['decode_errors'])}",
         f"- Alle Bilder dekodiert: {summary['verified_all_images']}",
         f"- Fingerprints: {summary['fingerprint_mode']}",
+        f"- Quelldateien geprüft: {summary.get('source_checks', {})}",
+        "- Bei entpackten Quellen werden Datei-SHA256 geprüft; ZIP-SHA256 stammen aus der verifizierten Extraktionsprovenienz.",
         f"- Identity policy: {summary.get('identity_policy', 'legacy')}",
         f"- Recordings with approved alias correction: {summary.get('identity_alias_recordings', 0)}",
         "- Dataset folder labels are not a claim of visually verified identities.",

@@ -50,7 +50,7 @@ a split manifest has been completed; they have no assigned split.
 
 ## Video and storage behavior
 
-Frame previews load only requested members, verify audited frame fingerprints,
+Frame previews load only requested files, verify audited frame fingerprints,
 and do not extract complete archives. JPEG previews use a 24 MiB in-memory LRU;
 prepared arrays use a 128 MiB shared cache. Active requests may additionally hold
 arrays. At most four heavy frame/source requests and two FFmpeg previews run at
@@ -62,16 +62,16 @@ depends on the browser. The optional FFmpeg fallback outputs multipart JPEG at
 an intermediate video file. Processes terminate after completion/disconnect
 or a bounded timeout. This is an inspection preview, not a training export.
 
-ZIP members are seekable through decompression, so a late MP4 metadata block or
+Primary files support direct seeks. Fallback ZIP members are seekable through decompression, so a late MP4 metadata block or
 far seek can still cost time. The fast preset reduces image size/encoding work;
 it cannot eliminate ZIP seeking. Sensor FPS is not assumed for extracted frame
 playback. The legacy batch renderer remains available with its original options.
 
-## Optional one-time extraction
+## Primary extracted storage and ZIP fallback
 
 The supplied full audit reports **52.6 GiB uncompressed, 286,283 files**, versus
-51.4 GiB of ZIPs. Keep the archives; allow about 53 GiB additional space plus
-caches and normal filesystem overhead. On the training host:
+51.4 GiB of ZIPs. During initial extraction allow about 53 GiB additional space plus
+caches and normal filesystem overhead. On the training host, using the existing full-hash audit:
 
 ```bash
 set -a; source .env; set +a
@@ -88,25 +88,57 @@ EXTRACTED_ROOT="$HOME/gait-extracted"
 ```
 
 Reload `.env` before restarting the browser or preparing data. `DATA_ROOT` stays
-the ZIP directory. Extraction layout is `EXTRACTED_ROOT/<archive-name>/<member>`:
+the ZIP fallback/download directory and may be empty or absent after verification.
+Extraction layout is `EXTRACTED_ROOT/<archive-name>/<member>`:
 this preserves exact provenance even when different ZIPs reuse a member path.
 Original names stay in private data storage, not Git.
 
 The extractor validates source ZIP SHA256 values against the full-hash audit,
 checks member CRC while reading, records extracted SHA256 values and uses atomic
-file creation. Reruns verify existing files and continue; changed existing files
+file creation. Reruns verify complete extracted parts without opening their ZIPs;
+only missing files/incomplete parts require ZIPs. Changed existing files
 cause an error rather than overwrite. Each archive has a resumable progress
 manifest under `.extraction/`. A lock prevents simultaneous extraction into the
 same root; after a hard kill inspect the recorded PID before manually removing
 a stale `.extraction/running.lock`. Normal interruptions clean temporary files.
 
-`FrameReader` and the browser prefer corresponding extracted files when present,
-falling back to ZIPs for missing files. Frame fingerprints are still checked.
+Audit, preparation, speed measurement, browser playback and the legacy batch
+video renderer use extracted files first. Missing files fall back to ZIPs.
+Readers never trigger persistent extraction; only the explicit extraction command
+creates missing primary files. The batch video renderer alone may temporarily copy
+a fallback ZIP video for FFmpeg and removes that copy afterwards. It processes
+existing extracted videos directly. Frame fingerprints are still checked.
 This does not change sequence IDs, frame indices, preprocessing recipes or
 source recording assignments. Extraction does not rebuild caches or run training.
 
+Run the extraction command again to verify all files, then the normal audit:
+
+```bash
+bash scripts/run_full_chain.sh --audit-only
+```
+
+Check `training_blockers: []` and `source_checks.zip_members: 0` in
+`$WORK_ROOT/audit_labels_v1/audit.json`. All 57 parts must be present through
+complete extraction catalogs. ZIP files can then be removed manually; keep the
+`.extraction/*.zip.json` catalogs alongside the extracted files. These small
+provenance inventories hold member paths, sizes and SHA256 values, not cached
+file contents. Old complete catalogs remain supported; rerunning extraction
+upgrades their archive metadata using the supplied audit, even without ZIPs.
+Audit verifies each extracted file's SHA256; archive SHA256 records the original
+verified extraction source, not a fresh check of an absent ZIP. Missing files
+without a ZIP fallback fail; corrupt extracted files fail even if a ZIP exists.
+
+There is no ZIP-content cache or retained ZIP-handle cache. The existing JPEG
+preview and decoded NPZ caches remain useful for rendering/preprocessing reuse;
+training NPZ files remain the prepared model inputs. Do not remove those when
+cleaning up ZIPs. Normal full-chain and explorer commands work unchanged after
+ZIP removal with `EXTRACTED_ROOT` exported. `DATA_ROOT` can also point directly
+to an extraction root with `.extraction/` if `EXTRACTED_ROOT` is unset.
+Existing runs retain their source-code validation: this code update can require
+a new `RUNS_ROOT` instead of resuming a run created with older code.
+
 Largest expected benefit: interactive video seeking, repeated browsing and
 source-frame access during preparation. Segmentation still costs CPU time;
-exact speedup depends on storage. Audit SHA256 passes still read the original
-archives. Model training already uses NPZ caches, so it generally gains little
+exact speedup depends on storage. Audit SHA256 passes read the primary files.
+Model training already uses NPZ caches, so it generally gains little
 from extracting raw archives. No performance benchmark is claimed.
