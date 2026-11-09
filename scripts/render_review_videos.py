@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+import sys
 
 
 def select_videos(audit, selection=None):
@@ -116,6 +117,11 @@ def render(data_root, audit_path, out, selection=None):
 
 
 def main():
+    if '--serve' in sys.argv[1:]:
+        import _bootstrap  # noqa: F401
+        from thermal_gait.explorer.server import main as serve
+        serve([arg for arg in sys.argv[1:] if arg != '--serve'])
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path, required=True)
     parser.add_argument('--audit', type=Path, required=True)

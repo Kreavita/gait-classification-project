@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import unicodedata
 import zipfile
@@ -99,16 +100,24 @@ def asset_kind(path):
 
 
 class FrameReader:
-    def __init__(self, root):
+    def __init__(self, root, extracted_root=None):
         self.root = Path(root)
+        extracted_root = extracted_root or os.environ.get('EXTRACTED_ROOT')
+        self.extracted_root = Path(extracted_root).expanduser().resolve() if extracted_root else None
         self.archives = {}
 
     def read(self, ref):
         if ref.get("archive"):
             name = ref["archive"]
-            if name not in self.archives:
-                self.archives[name] = zipfile.ZipFile(self.root / name)
-            data = self.archives[name].read(ref["path"])
+            extracted = (self.extracted_root / name / ref['path']).resolve() if self.extracted_root else None
+            if extracted and not extracted.is_relative_to(self.extracted_root):
+                raise ValueError('Extracted frame path escapes root')
+            if extracted and extracted.is_file():
+                data = extracted.read_bytes()
+            else:
+                if name not in self.archives:
+                    self.archives[name] = zipfile.ZipFile(self.root / name)
+                data = self.archives[name].read(ref["path"])
         else:
             data = (self.root / ref["path"]).read_bytes()
         fingerprint = ref.get("fingerprint")
