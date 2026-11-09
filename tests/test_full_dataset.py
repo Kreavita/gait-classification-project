@@ -117,3 +117,52 @@ def test_full_preparation_with_gaps_stratification_and_reviewed_metadata(tmp_pat
     for split in ['train', 'val', 'test']:
         assert {r['environment'] for r in manifest['recordings'] if r['split'] == split} == {'indoor', 'outdoor'}
     assert all(r['frame_indices'] == [0, 1, 2, 3, 8, 9, 10, 11] for r in manifest['recordings'])
+
+
+def test_dataset_label_policy_applies_aliases_without_claiming_review(tmp_path):
+    from thermal_gait.data.audit import pseudonym
+    policy = dict(schema_version=1, mode='dataset_labels_with_approved_aliases',
+                  aliases={pseudonym('typo example', 'p_'): pseudonym('example', 'p_')})
+    with zipfile.ZipFile(tmp_path / 'EJUST-GAIT-Thermal-1_part_001.zip', 'w') as archive:
+        for rep in ('gray', 'RGB'):
+            for folder in ('Example-3rd-normal', 'Typo Example-3rd-bag', 'Separate-3rd-normal'):
+                archive.writestr(f'derived_data/all_tennis_data_{rep}_frames/{folder}/0.jpg', jpeg())
+        archive.writestr('original_data/outdoors_tennis_playground/A_B_normal.mp4', b'auxiliary video')
+    result = audit(tmp_path, tmp_path / 'labels', label_policy=policy, expected_archives=1)
+    assert result['training_blockers'] == []
+    assert result['identity_alias_recordings'] == 2
+    assert result['identity_unreviewed_recordings'] == 6
+    assert result['representations']['gray']['identities'] == 2
+    inventory = json.loads((tmp_path / 'labels/inventory.json').read_text())
+    rows = inventory['recordings']
+    assert inventory['label_policy'] == policy
+    assert all(not r['identity_reviewed'] for r in rows)
+    normals = [r for r in rows if r['person_id'] == pseudonym('example', 'p_') and r['condition'] == 'normal']
+    bags = [r for r in rows if r['condition'] == 'bag']
+    assert len(normals) == len(bags) == 2
+    assert len({r['source_recording_id'] for r in bags}) == 1  # RGB/gray derivatives
+    assert normals[0]['source_recording_id'] != bags[0]['source_recording_id']
+    assert bags[0]['person_id'] == normals[0]['person_id']
+    assert len(result['assets']) == 1  # MP4 never becomes training frames
+    strict = audit(tmp_path, tmp_path / 'strict', label_policy=policy, require_metadata=True)
+    assert 'recording_identity_review_required' in strict['training_blockers']
+    changed = {**policy, 'aliases': {}}
+    with pytest.raises(ValueError, match='Inventory changed'):
+        audit(tmp_path, tmp_path / 'labels', label_policy=changed)
+
+
+def test_dataset_label_policy_keeps_real_integrity_blockers(tmp_path):
+    policy = dict(schema_version=1, mode='dataset_labels_with_approved_aliases', aliases={})
+    with zipfile.ZipFile(tmp_path / 'bad.zip', 'w') as archive:
+        archive.writestr('derived_data/all_tennis_data_gray_frames/Example_normal/0.jpg', b'not an image')
+        archive.writestr('unrecognized/file.jpg', b'unknown')
+    result = audit(tmp_path, tmp_path / 'audit', label_policy=policy, expected_archives=57)
+    assert set(result['training_blockers']) == {'unrecognized_files', 'image_decode_errors', 'archive_set_mismatch'}
+
+
+def test_aliases_cannot_form_chains(tmp_path):
+    from thermal_gait.data.audit import pseudonym
+    a, b, c = [pseudonym(s, 'p_') for s in ('a', 'b', 'c')]
+    with pytest.raises(ValueError, match='chains'):
+        audit(tmp_path, tmp_path / 'audit', label_policy=dict(
+            schema_version=1, mode='dataset_labels_with_approved_aliases', aliases={a: b, b: c}))

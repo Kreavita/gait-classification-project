@@ -141,7 +141,20 @@ def zip_member_hash(archive, info):
 
 
 def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=False,
-          recording_metadata=None, require_metadata=False, expected_archives=None):
+          recording_metadata=None, require_metadata=False, expected_archives=None, label_policy=None):
+    # A declared dataset-label protocol is not a claim of visual identity verification.
+    aliases = {}
+    if label_policy is not None:
+        if label_policy.get('schema_version') != 1 or label_policy.get('mode') != 'dataset_labels_with_approved_aliases':
+            raise ValueError('Unsupported dataset label policy')
+        aliases = label_policy.get('aliases')
+        if not isinstance(aliases, dict) or any(
+                not isinstance(k, str) or not isinstance(v, str) or
+                not re.fullmatch(r'p_[0-9a-f]{16}', k) or not re.fullmatch(r'p_[0-9a-f]{16}', v)
+                for k, v in aliases.items()):
+            raise ValueError('Alias policy requires pseudonymous subject IDs')
+        if set(aliases) & set(aliases.values()):
+            raise ValueError('Alias chains/cycles are not allowed')
     root, out = Path(data_root).resolve(), Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     groups = {}
@@ -169,6 +182,10 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
         except (ValueError, KeyError) as exc:
             unknown.append({"path": ref["path"], "reason": str(exc)})
             return
+        if not meta['identity_reviewed'] and meta['person_id'] in aliases:
+            meta['original_person_id'] = meta['person_id']
+            meta['person_id'] = aliases[meta['person_id']]
+            meta['identity_alias_applied'] = True
         recording_templates[meta["recording_key"]] = {
             "subject": meta["person_id"], "recording": meta["source_recording_id"],
             "condition": meta["condition"], "environment": meta["environment"], "reviewed": False}
@@ -240,7 +257,7 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
     if unknown: blockers.append("unrecognized_files")
     if read_errors: blockers.append("image_decode_errors")
     if not rows: blockers.append("no_supported_frames")
-    if (require_metadata or any(r["environment"] == "outdoor" for r in rows)) and any(not r["identity_reviewed"] for r in rows):
+    if (require_metadata or (label_policy is None and any(r["environment"] == "outdoor" for r in rows))) and any(not r["identity_reviewed"] for r in rows):
         blockers.append("recording_identity_review_required")
     if expected_archives is not None:
         expected = {f"EJUST-GAIT-Thermal-1_part_{i:03d}.zip" for i in range(1, expected_archives + 1)}
@@ -249,6 +266,9 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
     inventory = {"schema_version": 2, "recordings": rows, "training_blockers": blockers,
                  "metadata_sha256": object_hash(recording_metadata or {}),
                  "require_metadata": require_metadata}
+    if label_policy is not None:
+        inventory['label_policy'] = label_policy
+        inventory['label_policy_sha256'] = object_hash(label_policy)
     target = out / "inventory.json"
     if target.exists() and json.loads(target.read_text()) != inventory:
         raise ValueError("Inventory changed. Use a new manifest directory; old inventories are immutable.")
@@ -271,6 +291,9 @@ def audit(data_root, out_dir, mappings=None, full_hash=False, verify_images=Fals
         }
     summary = {
         "schema_version": 2, "archives": archives, "representations": counts,
+        "identity_policy": label_policy['mode'] if label_policy else 'reviewed_metadata_or_legacy_indoor_labels',
+        "identity_alias_recordings": sum(r.get('identity_alias_applied', False) for r in rows),
+        "identity_unreviewed_recordings": sum(not r['identity_reviewed'] for r in rows),
         "training_blockers": blockers, "assets": assets,
         "environment_counts": {e: len({r["person_id"] for r in rows if r["environment"] == e})
                                for e in ("indoor", "outdoor")},
@@ -302,6 +325,9 @@ def audit_markdown(summary):
         f"- Dekodierfehler in geprüften Bildern: {len(summary['decode_errors'])}",
         f"- Alle Bilder dekodiert: {summary['verified_all_images']}",
         f"- Fingerprints: {summary['fingerprint_mode']}",
+        f"- Identity policy: {summary.get('identity_policy', 'legacy')}",
+        f"- Recordings with approved alias correction: {summary.get('identity_alias_recordings', 0)}",
+        "- Dataset folder labels are not a claim of visually verified identities.",
         "- README reports FLIR ONE, 160×120, 8.7 Hz; extracted-frame timing remains unverified.",
         f"- Training blockers: {summary['training_blockers']}",
         f"- Other documented assets (not training inputs): {len(summary['assets'])}",

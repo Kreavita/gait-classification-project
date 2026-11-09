@@ -28,13 +28,16 @@ Names ending in `_normal`, `-normal`, ` speed`, etc. are recognized. A trailing
 collection tag such as `-4th` before the condition distinguishes recordings but
 not the provisional person label. Unrecognized structures block training.
 No fuzzy name matching is used. Gray/RGB derivatives must share the same
-reviewed recording key; independent recordings must have different keys.
+source recording key; independent recordings must have different keys.
 
-The README is not an authoritative identity mapping. In particular, spelling,
-spacing, collection tags and cross-environment identity equivalence cannot be
-proved from its examples. The full-release entrypoint therefore requires a
-reviewed mapping. This is a data-integrity prerequisite, not evidence that the
-provisional labels are correct.
+The README is not an authoritative identity mapping. The default exploratory
+protocol uses dataset folder labels plus the three documented typo merges in
+`configs/dataset_labels_v1.json` (pseudonymous IDs only). This is explicitly not
+visual verification of every subject. The policy is stored in the inventory;
+identity/source/content leakage checks still apply. Missing original videos do
+not prevent frame-based training, and original multi-person videos are not used
+as training inputs. A mandatory review of every recording is available as an
+optional stricter protocol, not a default prerequisite.
 
 ## Full-dataset workflow
 
@@ -50,13 +53,16 @@ bash scripts/run_full_chain.sh --audit-only
 
 This checks the exact 57 filenames, hashes all archive entries with bounded
 memory, decodes supported frames, and writes an initial audit to
-`$WORK_ROOT/audit_unreviewed_v2/`. No model is run. Inspect `audit.json`, including
+`$WORK_ROOT/audit_labels_v1/`. No model is run. Inspect `audit.json`, including
 `unknown_files`, `decode_errors`, `assets`, environment counts and blockers.
-Copy `recording_mapping.template.json` to a separate file outside Git. Each key
+For optional explicit corrections, copy `recording_mapping.template.json` to a
+separate file outside Git. Each key
 is `representation_directory/recording_folder`; each entry has `subject`,
 `recording`, `condition`, `environment`, and `reviewed` fields.
 
-Review all entries against the source data/available metadata:
+The standard chain can already run with the committed label policy and no
+`RECORDING_METADATA`. For optional manual overrides, include only checked
+entries in the override file (omit unreviewed template entries):
 
 - Assign the same `subject` string to verified aliases of one person, across
   conditions and representations. Cross-environment matches need evidence.
@@ -80,7 +86,9 @@ Example entry (synthetic names):
 }
 ```
 
-Set `RECORDING_METADATA` in `.env` to the reviewed JSON file's absolute path.
+Only when supplying such overrides, set `RECORDING_METADATA` in `.env` to the
+JSON file's absolute path. `REQUIRE_RECORDING_METADATA=1` additionally requires
+all recordings to have reviewed overrides; it is not enabled by default.
 The final audit writes to MANIFEST_ROOT, separate from the initial audit.
 Changed inventories or mappings require another new manifest/cache/run path.
 
@@ -89,11 +97,12 @@ bash scripts/run_full_chain.sh --smoke-only
 bash scripts/run_full_chain.sh --resume --seeds 42 43 44
 ```
 
-The chain stops on unknown files, decoding failures, missing archives or
-unreviewed identities. Even calling preparation directly rejects inventories
+The chain stops on unknown files, decoding failures and missing archives.
+Inferred identities remain labelled as such and are permitted by the explicit
+dataset-label policy; they only block when strict identity review is requested. Even calling preparation directly rejects inventories
 with audit blockers. Existing caches/runs are never converted to this protocol.
 The original `run_chain.sh` now also uses a strict audit; the full entrypoint adds
-archive completeness, metadata review and the environment-aware split config.
+archive completeness, the declared alias policy and the environment-aware split config.
 
 ## Experimental protocol
 

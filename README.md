@@ -14,7 +14,7 @@ python -m pytest -q
 
 Obtain the dataset through IEEE DataPort. Copy `.env.example` to `.env` and configure persistent paths for the data, manifests, caches, and runs. Use a new work directory when the data or preprocessing changes.
 
-See the full-dataset guide for audit and preparation commands.
+Start with `bash scripts/run_full_chain.sh --audit-only`. After the audit passes, run the condition suite with `bash scripts/run_full_chain.sh --task conditions --smoke-only`.
 
 ## Project guides
 

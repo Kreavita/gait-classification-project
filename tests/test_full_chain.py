@@ -31,9 +31,11 @@ if (os.environ.get('FAIL_BAG_SMOKE') == '1' and args[0] == 'scripts/run_suite.py
     env = {**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH'],
            'DATA_ROOT': str(tmp_path / 'zips'), 'WORK_ROOT': str(tmp_path / 'work'),
            'CACHE_ROOT': str(tmp_path / 'cache'), 'RUNS_ROOT': str(tmp_path / 'runs'),
-           'MANIFEST_ROOT': str(tmp_path / 'manifests'), 'RECORDING_METADATA': str(tmp_path / 'reviewed.json'),
+           'MANIFEST_ROOT': str(tmp_path / 'manifests'),
            'CHAIN_LOG': str(tmp_path / 'commands.jsonl'), 'TORCH_HOME': str(tmp_path / 'torch')}
     env.pop('REID_CACHE_ROOT', None)
+    env.pop('RECORDING_METADATA', None)
+    env.pop('REQUIRE_RECORDING_METADATA', None)
     def run(*args, fail=False):
         result = subprocess.run(['bash', str(scripts / 'run_full_chain.sh'), '--task', 'all', *args],
                                 env={**env, 'FAIL_BAG_SMOKE': '1' if fail else '0'},
@@ -53,6 +55,9 @@ def test_all_smokes_precede_training_and_use_separate_reid_cache(chain):
     assert all('--skip-smoke' in c['args'] for c in suite_calls[3:])
     assert all('--resume' in c['args'] and c['args'][-3:] == ['42', '43', '44'] for c in suite_calls)
     assert sum(c['args'][0] == 'scripts/audit_dataset.py' for c in commands) == 1
+    audit_call = next(c for c in commands if c['args'][0] == 'scripts/audit_dataset.py')
+    assert '--label-policy' in audit_call['args']
+    assert '--require-metadata' not in audit_call['args']
     for c in suite_calls:
         assert c['cache'] == env['CACHE_ROOT'] + ('_reid' if 'configs/suite_reid.yaml' in c['args'] else '')
         assert c['torch_home'] == env['TORCH_HOME']

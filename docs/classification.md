@@ -43,11 +43,22 @@ splits. Every target class and at least two people must remain in each split.
 Identity, original recording and content leakage checks still run before training.
 No random frame split is introduced. Original MP4 files are not training inputs.
 
-Identity review remains necessary even though person IDs are not targets: an
-alias crossing splits would invalidate unseen-person evaluation. The locally
-available partial review resolves 18 of 544 representation entries; it is not a
-completed full-release mapping. The 57-ZIP chain still requires reviewed metadata.
-Do not mark unreviewed entries reviewed merely to bypass this check.
+The default protocol adopts dataset folder labels and applies the three typo
+merges specified in the label policy. `configs/dataset_labels_v1.json` contains
+only pseudonymous alias IDs and policy provenance, so these corrections travel
+with Git without publishing original names. Other labels remain inferred, not
+visually verified. The frame-only subject without a matching original video stays separate;
+original videos, including the three multi-person videos, remain auxiliary assets.
+Uncertainty about video-to-frame assignment is retained as a limitation, not
+silently resolved by inventing a mapping. No claim of exhaustive visual inspection
+of derived frames is made.
+
+Unknown paths, decode/duplicate errors,
+missing archives, and identity/source/content split leakage still block training.
+`RECORDING_METADATA` is optional for explicit reviewed overrides. Setting
+`REQUIRE_RECORDING_METADATA=1` opts into the stricter all-recording review protocol.
+The audit records the policy, corrections and unreviewed status; changed policy
+requires a new manifest/cache and does not alter old runs.
 
 The neural classifiers use cross-entropy with the configured label smoothing;
 no identity triplet loss is used. Training samples classes uniformly in
@@ -94,8 +105,8 @@ from Re-ID `results_summary.csv`. Saved probabilities can be reevaluated with
 ## Running the suites
 
 Use the existing virtual environment and a **new** workspace such as the paths
-in `.env.example`. Keep old E-runs and caches intact. Set `RECORDING_METADATA` to
-the reviewed mapping, then run from the repository root:
+in `.env.example`. Keep old E-runs and caches intact. `RECORDING_METADATA` is
+not required for the default dataset-label protocol. Run from the repository root:
 
 ```bash
 source .venv/bin/activate

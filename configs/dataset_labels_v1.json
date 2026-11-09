@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "mode": "dataset_labels_with_approved_aliases",
+  "aliases": {
+    "p_3f4bab91f3db4715": "p_2519e552ebda3f09",
+    "p_66ad3294ad94ab3f": "p_ddd743275ae7024b",
+    "p_673af08c7d740684": "p_ddd743275ae7024b",
+    "p_534fb75ef9bc0baf": "p_6ee9332e38ab4c47"
+  },
+  "evidence": "Four noncanonical dataset labels map to three canonical labels. Other folder labels are retained without visual verification."
+}

@@ -14,6 +14,7 @@ if [[ ! -e "$RUNS_ROOT/environment_audit.json" ]]; then
   python scripts/audit_environment.py --storage "$WORK_ROOT" --out "$RUNS_ROOT/environment_audit.json"
 fi
 audit_args=(--strict)
+if [[ -n "${LABEL_POLICY_CONFIG:-}" ]]; then audit_args+=(--label-policy "$LABEL_POLICY_CONFIG"); fi
 if [[ -n "${RECORDING_METADATA:-}" ]]; then audit_args+=(--metadata "$RECORDING_METADATA"); fi
 if [[ "${REQUIRE_RECORDING_METADATA:-0}" == 1 ]]; then audit_args+=(--require-metadata); fi
 if [[ -n "${EXPECTED_ARCHIVES:-}" ]]; then audit_args+=(--expected-archives "$EXPECTED_ARCHIVES"); fi

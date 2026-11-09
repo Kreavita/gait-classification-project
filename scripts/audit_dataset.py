@@ -15,12 +15,14 @@ def main():
     p.add_argument("--verify-images", action="store_true", help="Decode every frame, not just 3 per sequence")
     p.add_argument("--metadata", type=Path, help="Reviewed recording mapping JSON")
     p.add_argument("--require-metadata", action="store_true")
+    p.add_argument("--label-policy", type=Path, help="Explicit dataset-label policy with approved pseudonymous aliases")
     p.add_argument("--expected-archives", type=int)
     p.add_argument("--strict", action="store_true")
     args = p.parse_args()
     result = audit(args.data_root, args.manifest_dir, full_hash=args.full_hash, verify_images=args.verify_images,
                    recording_metadata=json.loads(args.metadata.read_text()) if args.metadata else None,
-                   require_metadata=args.require_metadata, expected_archives=args.expected_archives)
+                   require_metadata=args.require_metadata, expected_archives=args.expected_archives,
+                   label_policy=json.loads(args.label_policy.read_text()) if args.label_policy else None)
     path = Path(args.out)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(audit_markdown(result))

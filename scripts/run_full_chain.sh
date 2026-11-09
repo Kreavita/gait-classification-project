@@ -23,16 +23,22 @@ case "$task" in
   *) echo 'Unknown task; use conditions, bag, reid or all' >&2; exit 2 ;;
 esac
 export EXPECTED_ARCHIVES=57
-export REQUIRE_RECORDING_METADATA=1
+export LABEL_POLICY_CONFIG="${LABEL_POLICY_CONFIG:-configs/dataset_labels_v1.json}"
+export REQUIRE_RECORDING_METADATA="${REQUIRE_RECORDING_METADATA:-0}"
 if [[ "${1:-}" == --audit-only ]]; then
   if (( $# != 1 )); then echo '--audit-only takes no other arguments' >&2; exit 2; fi
+  audit_args=(--label-policy "$LABEL_POLICY_CONFIG")
+  if [[ -n "${RECORDING_METADATA:-}" ]]; then audit_args+=(--metadata "$RECORDING_METADATA"); fi
+  if [[ "$REQUIRE_RECORDING_METADATA" == 1 ]]; then audit_args+=(--require-metadata); fi
   python scripts/audit_dataset.py --data-root "$DATA_ROOT" \
-    --manifest-dir "$WORK_ROOT/audit_unreviewed_v2" --full-hash --verify-images \
-    --expected-archives 57 --require-metadata --out "$WORK_ROOT/full_dataset_audit.md"
-  echo "Review audit_unreviewed_v2/audit.json and recording_mapping.template.json before training."
+    --manifest-dir "$WORK_ROOT/audit_labels_v1" --full-hash --verify-images \
+    --expected-archives 57 "${audit_args[@]}" --out "$WORK_ROOT/full_dataset_audit.md"
+  echo "Audit and explicit label-policy provenance: $WORK_ROOT/audit_labels_v1/audit.json"
   exit 0
 fi
-: "${RECORDING_METADATA:?Run --audit-only, review the mapping, then set RECORDING_METADATA to the reviewed JSON}"
+if [[ "$REQUIRE_RECORDING_METADATA" == 1 ]]; then
+  : "${RECORDING_METADATA:?Strict identity review requested; set RECORDING_METADATA}"
+fi
 if [[ "$task" == all ]]; then
   # One audit; C/B share preparation, E retains its own complete-condition cohort.
   classification_cache="$CACHE_ROOT"
