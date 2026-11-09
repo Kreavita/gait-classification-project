@@ -3,3 +3,10 @@ extends: data.yaml
 stratify_environment: true
 # Keep the 16-frame model comparison; 12 frames in the paper is a different protocol.
 minimum_clip_length: 16
+preprocessing:
+  mode: retain_v3
+  # These affect optional masks only. Thermal inputs retain the full scene.
+  mask_minimum_contrast: 3
+  mask_min_area: 0.001
+  mask_max_area: 0.55
+  mask_min_height_width_ratio: 0.5

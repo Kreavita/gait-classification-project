@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 import _bootstrap  # noqa: F401
-from thermal_gait.data.prepare import valid_starts
+from thermal_gait.data.prepare import representation_starts
 from thermal_gait.evaluation.protocol import protocol_pairs
 from thermal_gait.training.runner import read_data
 from thermal_gait.training.conditions import is_classification, TARGETS
@@ -23,7 +23,8 @@ def main():
         cfg["data"]["cache_root"] = args.cache_root
         cfg["data"]["manifest"] = str(Path(args.cache_root) / "split_manifest.json")
     subsets, digest = read_data(cfg)
-    result = {"task": cfg.get("task", "reid"), "manifest_sha256": digest, "splits": {}, "recordings_without_contiguous_clip": {}}
+    result = {"task": cfg.get("task", "reid"), "input_representation": cfg['data']['representation'],
+              "manifest_sha256": digest, "splits": {}, "recordings_without_contiguous_clip": {}}
     for split, rows in subsets.items():
         pairs = {}
         for name, gallery, queries, allowed in ([] if is_classification(cfg) else protocol_pairs(rows, cfg["evaluation"])):
@@ -42,7 +43,7 @@ def main():
             del result['splits'][split]['genuine_pairs']
     for length in [16, 32, 48]:
         result["recordings_without_contiguous_clip"][str(length)] = sum(
-            not len(valid_starts(r["frame_indices"], length)) for rows in subsets.values() for r in rows
+            not len(representation_starts(r, cfg['data']['representation'], length)) for rows in subsets.values() for r in rows
         )
     if args.out:
         atomic_json(args.out, result)

@@ -36,8 +36,10 @@ counts or person-disjoint splits alone cannot supply the missing combination.
 
 ## Data and training
 
-`data_conditions.yaml` keeps the existing foreground preprocessing and genuine
-contiguous-window requirement, but removes the requirement that every person
+`data_conditions.yaml` uses [v3 preprocessing](preprocessing_v3.md): full-scene
+thermal frames are retained independently of mask detection, while silhouette/
+context inputs require valid masks. Genuine source windows remain contiguous.
+It removes the requirement that every person
 have all three conditions. It retains environment-stratified, person-disjoint
 splits. Every target class and at least two people must remain in each split.
 Identity, original recording and content leakage checks still run before training.
@@ -63,9 +65,9 @@ requires a new manifest/cache and does not alter old runs.
 The neural classifiers use cross-entropy with the configured label smoothing;
 no identity triplet loss is used. Training samples classes uniformly in
 expectation, then recordings uniformly within each selected class. Batches need
-not contain equal class counts or pairs of the same person. Existing encoders,
-input representations, freezing policies, clip lengths and pretrained weight
-requirements are retained. Existing classifier outputs are resized to three or
+not contain equal class counts or pairs of the same person. Existing encoders, freezing policies, clip lengths and pretrained weight
+requirements are retained. Thermal input changes from masked person crops to
+full-scene intensity in v3; silhouette/context availability is assessed separately. Existing classifier outputs are resized to three or
 two classes. GaitPart has no original classifier in this adapter, so it receives
 a documented linear head over its 2,048-dimensional normalized part embedding.
 The fixed mean-silhouette, static-frame and background controls fit Euclidean

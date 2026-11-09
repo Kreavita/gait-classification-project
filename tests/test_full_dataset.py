@@ -166,3 +166,32 @@ def test_aliases_cannot_form_chains(tmp_path):
     with pytest.raises(ValueError, match='chains'):
         audit(tmp_path, tmp_path / 'audit', label_policy=dict(
             schema_version=1, mode='dataset_labels_with_approved_aliases', aliases={a: b, b: c}))
+
+
+@pytest.mark.parametrize('outdoor_people', [1, 2, 3, 4, 5])
+def test_small_environment_strata_keep_people_and_global_minimum(outdoor_people):
+    rows = rows_for_splits()
+    extra = [r for r in rows_for_splits() if r['person_id'] in
+             sorted({r['person_id'] for r in rows_for_splits()})[:outdoor_people]]
+    rows += [{**r, 'person_id': 'out' + r['person_id'], 'sequence_id': 'out' + r['sequence_id'],
+              'source_recording_id': 'out' + r['source_recording_id'],
+              'content_fingerprint': 'out' + r['content_fingerprint'], 'environment': 'outdoor'} for r in extra]
+    with pytest.warns(RuntimeWarning, match='best-effort'):
+        result = make_splits(rows, stratify_environment=True)
+    with pytest.warns(RuntimeWarning):
+        reversed_result = make_splits(rows[::-1], stratify_environment=True)
+    assert result == reversed_result[::-1]
+    validate_splits(result)
+    assert {r['sequence_id'] for r in result} == {r['sequence_id'] for r in rows}
+    n = len({r['person_id'] for r in rows})
+    assert len({r['person_id'] for r in result if r['split'] == 'val'}) == max(2, round(.15 * n))
+    assert len({r['person_id'] for r in result if r['split'] == 'test'}) == max(2, round(.15 * n))
+
+
+def test_small_strata_do_not_relax_global_minimum():
+    rows = rows_for_splits()
+    keep = sorted({r['person_id'] for r in rows})[:5]
+    rows = [{**r, 'environment': 'indoor' if r['person_id'] == keep[0] else 'outdoor'}
+            for r in rows if r['person_id'] in keep]
+    with pytest.raises(ValueError, match='six identities required overall'):
+        make_splits(rows, stratify_environment=True)

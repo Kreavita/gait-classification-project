@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from thermal_gait.data.prepare import valid_starts
+from thermal_gait.data.prepare import representation_starts
 
 
 class ClipDataset(Dataset):
@@ -20,7 +20,7 @@ class ClipDataset(Dataset):
         self.labels, self.eval_clips = labels or {}, eval_clips
         self.label_field = label_field
         self.epoch = 0
-        self.starts = [valid_starts(row["frame_indices"], clip_length, stride) for row in rows]
+        self.starts = [representation_starts(row, representation, clip_length, stride) for row in rows]
         missing = [r["sequence_id"] for r, starts in zip(rows, self.starts) if len(starts) == 0]
         if missing:
             raise ValueError(f"{len(missing)} recordings have no valid {clip_length}-frame clip: {missing[:3]}")

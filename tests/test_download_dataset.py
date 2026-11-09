@@ -158,7 +158,7 @@ def test_env_example_expansion_and_environment_precedence(tmp_path, monkeypatch)
     assert download.os.environ["DATA_ROOT"] == str(tmp_path / "gait-zips")
     assert download.os.environ["LOCAL_DOWNLOAD_PATH"] == str(tmp_path / "gait-zips")
     assert download.os.environ["S3_DATASET_PATH"] == "s3://ieee-dataport/data/896/106563/"
-    assert download.os.environ["CACHE_ROOT"] == str(tmp_path / "custom-work/cache_v1")
+    assert download.os.environ["CACHE_ROOT"] == str(tmp_path / "custom-work/cache_retain_v3")
     assert download.os.environ["AWS_ACCESS_KEY_ID"] == "already-exported-test-key"
 
 

@@ -14,7 +14,7 @@ from PIL import Image
 from scipy.ndimage import binary_fill_holes
 from scipy.stats import theilslopes
 
-from thermal_gait.data.prepare import letterbox, valid_starts
+from thermal_gait.data.prepare import letterbox, valid_starts, retained_geometry, preprocessing_version, RETAIN_VERSION
 from thermal_gait.evaluation.metrics import retrieval
 from thermal_gait.evaluation.protocol import protocol_pairs
 
@@ -26,11 +26,11 @@ FEATURES = {
 }
 
 
-def selected_windows(indices, length=16, count=4):
+def selected_windows(indices, length=16, count=4, starts=None):
     """Same deterministic, contiguous windows as ClipDataset evaluation."""
     if count < 1 or length < 3:
         raise ValueError("Need at least three frames and one evaluation clip")
-    starts = valid_starts(indices, length, 1)
+    starts = valid_starts(indices, length, 1) if starts is None else np.asarray(starts)
     if not len(starts):
         raise ValueError("No contiguous source-frame window")
     picks = np.linspace(0, len(starts) - 1, min(count, len(starts))).astype(int)
@@ -43,6 +43,8 @@ def foreground_geometry(image, cfg):
     The runner checks the resulting silhouette against every sampled cached
     silhouette. Existing preprocessing and caches are deliberately unchanged.
     """
+    if preprocessing_version(cfg) == RETAIN_VERSION:
+        return retained_geometry(image, cfg)
     image = image.convert("L")
     width = cfg.get("work_width", 360)
     height = round(image.height * width / image.width)
@@ -142,6 +144,13 @@ def trajectory_speed(indices, positions, heights):
 
 
 def measure_clip(indices, frames, cfg):
+    if any(not frame.get('mask_valid', True) for frame in frames):
+        return {'frame_indices': indices, 'measurement_status': 'unavailable',
+                'reason': 'missing_foreground_mask',
+                'image_px_per_frame': None, 'body_heights_per_frame': None,
+                'camera_corrected_image_px_per_frame': None,
+                'camera_corrected_body_heights_per_frame': None,
+                'camera_correction_status': 'unavailable'}
     positions = np.stack([frame["centroid"] for frame in frames])
     heights = [frame["height"] for frame in frames]
     measurement = trajectory_speed(indices, positions, heights)

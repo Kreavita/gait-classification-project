@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import random
+import warnings
 from collections import defaultdict
 
 
 def make_splits(rows, seed=42, fractions=(0.7, 0.15, 0.15), stratify_environment=False):
+    if len(fractions) != 3 or abs(sum(fractions) - 1) > 1e-6 or min(fractions) <= 0:
+        raise ValueError("Need three positive split fractions summing to one")
     if stratify_environment:
         environments = defaultdict(set)
         for row in rows:
@@ -12,16 +15,45 @@ def make_splits(rows, seed=42, fractions=(0.7, 0.15, 0.15), stratify_environment
         strata = defaultdict(list)
         for row in rows:
             strata[tuple(sorted(environments[row["person_id"]]))].append(row)
+        small = {key: len({r['person_id'] for r in subset}) for key, subset in strata.items()
+                 if len({r['person_id'] for r in subset}) < 6}
+        if small:
+            # Minimum sample counts apply globally, not separately to each environment.
+            # Keep rare environments, with exact global split capacities and best-effort
+            # environment proportions. Never duplicate a person to fill a stratum.
+            total = len(environments)
+            if total < 6:
+                raise ValueError(f'At least six identities required overall; got {total}; strata={small}')
+            sizes = [total - max(2, round(total * fractions[1])) - max(2, round(total * fractions[2])),
+                     max(2, round(total * fractions[1])), max(2, round(total * fractions[2]))]
+            if sizes[0] < 2:
+                raise ValueError('Too few training identities')
+            remaining = sizes.copy()
+            rng = random.Random(seed)
+            assignments = {}
+            for key in sorted(strata, key=lambda k: (len({r['person_id'] for r in strata[k]}), k)):
+                people = sorted({r['person_id'] for r in strata[key]})
+                rng.shuffle(people)
+                assigned_counts = [0, 0, 0]
+                for person in people:
+                    split = max((i for i in range(3) if remaining[i]),
+                                key=lambda i: (len(people) * sizes[i] / total - assigned_counts[i],
+                                               remaining[i], -i))
+                    assignments[person] = ('train', 'val', 'test')[split]
+                    assigned_counts[split] += 1
+                    remaining[split] -= 1
+            assigned = [{**r, 'split': assignments[r['person_id']]} for r in rows]
+            validate_splits(assigned)
+            warnings.warn(f'Small environment strata {small}: using best-effort stratification with '
+                          f'global person counts {sizes}. Environment coverage in every split is not guaranteed.',
+                          RuntimeWarning)
+            return assigned
         assignments = {}
         for stratum, subset in sorted(strata.items()):
-            if len({r["person_id"] for r in subset}) < 6:
-                raise ValueError(f"Too few identities for environment stratum {stratum}; define a reviewed protocol")
             assignments.update({r["person_id"]: r["split"] for r in make_splits(subset, seed, fractions)})
         assigned = [{**r, "split": assignments[r["person_id"]]} for r in rows]
         validate_splits(assigned)
         return assigned
-    if len(fractions) != 3 or abs(sum(fractions) - 1) > 1e-6 or min(fractions) <= 0:
-        raise ValueError("Need three positive split fractions summing to one")
     identities = sorted({r["person_id"] for r in rows})
     if len(identities) < 6:
         raise ValueError("At least six identities required for train/validation/test with negatives")

@@ -35,6 +35,7 @@ def main():
             values = metrics['overall']
             record = {'experiment': cfg['id'], 'task': metrics['task'], 'seed': cfg['seed'],
                       'group_id': group_id, 'manifest_sha256': status['manifest_sha256'],
+                      'test_recording_set_sha256': status.get('test_recording_set_sha256', 'legacy_unknown'),
                       **{k: values[k] for k in ('recordings', 'accuracy', 'balanced_accuracy', 'macro_f1')}}
             classification_rows.append(record)
             classification_groups[(cfg['id'], metrics['task'], group_id)].append(record)
@@ -77,16 +78,17 @@ def main():
             writer.writerows(classification_rows)
         lines += ['', '## Klassifikation', '',
                   'Aufnahmeweise Auswertung; Checkpoint-Auswahl anhand Validation-Macro-F1.',
+                  'V3: Maskenmodelle können weniger Aufnahmen nutzen. Testumfang und Aufnahme-Hash prüfen; unterschiedliche Mengen sind kein kontrollierter Architekturvergleich.',
                   'Bag-Hauptprotokoll: normal versus bag; fast wird ausgeschlossen. Keine Aussage über schnelle Personen mit Rucksack.', '',
-                  '| Experiment | Aufgabe | Gruppe | Seeds | Accuracy | Balanced Accuracy | Macro-F1 |',
-                  '|---|---|---|---:|---:|---:|---:|']
+                  '| Experiment | Aufgabe | Gruppe | Testaufnahmen | Testmenge | Seeds | Accuracy | Balanced Accuracy | Macro-F1 |',
+                  '|---|---|---|---:|---|---:|---:|---:|---:|']
         for (name, task, group), values in sorted(classification_groups.items()):
             cells = []
             for metric in ('accuracy', 'balanced_accuracy', 'macro_f1'):
                 scores = [r[metric] for r in values]
                 sd = f'{np.std(scores, ddof=1):.4f}' if len(scores) > 1 else 'n/a'
                 cells.append(f'{np.mean(scores):.4f} ± {sd}')
-            lines.append(f'| {name} | {task} | {group} | {len(values)} | ' + ' | '.join(cells) + ' |')
+            lines.append(f"| {name} | {task} | {group} | {values[0]['recordings']} | {values[0]['test_recording_set_sha256'][:12]} | {len(values)} | " + ' | '.join(cells) + ' |')
     lines += ["", "| Lauf | Status | Grund |", "|---|---|---|"]
     lines.extend(f"| {name} | {status} | {reason.replace('|', '/').replace(chr(10), ' ')} |" for name, status, reason in statuses)
     lines += ["", "Identische group_id bedeutet gleiche Daten, Hyperparameter und Auswertung (Seed ausgenommen).",

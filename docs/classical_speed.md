@@ -34,6 +34,11 @@ der Deep-Learning-Läufe. Caches und Runs bleiben unverändert. Originalbilder
 sind erforderlich: Zentrierte Personencrops enthalten die Ortsbewegung im
 ursprünglichen Bild nicht mehr.
 
+Für v3-Caches wird die neue Maskenerkennung reproduziert. Fehlende Masken
+ergeben fehlende Geschwindigkeitswerte, nicht null; der Thermal-Datensatz bleibt
+vollständig. Die folgende bisherige Messdefinition gilt für v2. Details:
+[Vorverarbeitung v3](preprocessing_v3.md).
+
 ## Messdefinition
 
 1. Identitäts-, Aufnahme- und Inhalts-Leakage ausschließen. Inventar, Manifest,

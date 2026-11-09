@@ -228,3 +228,19 @@ def test_all_presets_keep_tasks_and_binary_exclusion():
             assert cfg['training']['triplet_weight'] == 0
             assert cfg['data']['include_conditions'] == conditions
             assert cfg['training']['batch_size'] > 1
+
+
+def test_mask_eligibility_does_not_reduce_thermal_cohort(condition_config):
+    manifest = Path(condition_config['data']['manifest'])
+    data = json.loads(manifest.read_text())
+    for row in data['recordings']:
+        row['mask_valid_indices'] = [] if row['sequence_id'] == 'p0_normal' else row['frame_indices']
+    atomic_json(manifest, data)
+    thermal, _ = runner.read_data(condition_config)
+    assert sum(map(len, thermal.values())) == 24
+    mask_config = copy.deepcopy(condition_config)
+    mask_config['data']['representation'] = 'silhouette'
+    silhouette, _ = runner.read_data(mask_config)
+    assert sum(map(len, silhouette.values())) == 23
+    assert {r['person_id']: r['split'] for rows in thermal.values() for r in rows} == {
+        r['person_id']: r['split'] for rows in silhouette.values() for r in rows}

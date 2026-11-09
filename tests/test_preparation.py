@@ -12,7 +12,7 @@ from thermal_gait.data.prepare import prepare, select_cohort
 from thermal_gait.data.splits import validate_splits
 
 
-def test_zip_to_cache_and_deterministic_clips(tmp_path):
+def test_zip_to_cache_and_deterministic_clips(tmp_path, monkeypatch):
     archive = tmp_path / "synthetic.zip"
     with zipfile.ZipFile(archive, "w") as z:
         for person in range(6):
@@ -29,6 +29,21 @@ def test_zip_to_cache_and_deterministic_clips(tmp_path):
         "cache_root": str(tmp_path / "cache"), "representation": "gray",
         "minimum_clip_length": 4, "preprocessing": {"work_width": 100, "thermal_size": [32, 32]},
     }
+    import importlib
+    preparation = importlib.import_module('thermal_gait.data.prepare')
+    split = preparation.make_splits
+    def failed_split(*args):
+        raise ValueError('synthetic split failure')
+    monkeypatch.setattr(preparation, 'make_splits', failed_split)
+    with pytest.raises(ValueError, match='synthetic split failure'):
+        prepare(cfg)
+    diagnostics = json.loads((tmp_path / 'cache/preparation_diagnostics.json').read_text())
+    assert diagnostics['cohort_selected']['indoor'] == {'identities': 6, 'recordings': 12}
+    assert not (tmp_path / 'cache/split_manifest.json').exists()
+    monkeypatch.setattr(preparation, 'make_splits', split)
+    def unexpected_preprocessing(*args):
+        pytest.fail('Previously prepared frames should be reused after a split failure')
+    monkeypatch.setattr(preparation, 'preprocess_frame', unexpected_preprocessing)
     manifest = prepare(cfg)
     validate_splits(manifest["recordings"])
     assert len(manifest["recordings"]) == 12

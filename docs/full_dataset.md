@@ -107,8 +107,11 @@ archive completeness, the declared alias policy and the environment-aware split 
 ## Experimental protocol
 
 The full config stratifies identities by their environment membership, keeping
-all records of each identity together. Each stratum must contain at least six
-eligible identities; otherwise a specific reviewed split protocol is needed.
+all records of each identity together. With at least six eligible identities in
+every stratum, the original stratified assignments are retained. With smaller
+strata, deterministic best-effort allocation preserves all selected people and
+the global split sizes (at least two people per split). Rare environments need
+not appear in every split; no people are duplicated to fill missing cells.
 Ratios are approximately 70/15/15 with seed 42; the split stays fixed across
 training seeds. Gender stratification is not inferred from names. Environment and condition
 counts are reported per split; Re-ID also reports genuine gallery/probe coverage. Indoor/outdoor
@@ -116,8 +119,10 @@ re-identification remains unavailable without shared verified identities;
 training on one environment and testing on different people in another is a
 separate domain-generalization experiment, not same-person cross-environment retrieval.
 
-Quality segmentation remains an explicit experimental choice, not attributed
-to the paper. Classification uses `data_conditions.yaml`: incomplete condition
+The full-release default now uses [retention-oriented v3 preprocessing](preprocessing_v3.md).
+Thermal frames no longer depend on a segmentation success; masks are assessed
+separately for silhouette/context inputs. These are explicit experimental
+choices, not attributed to the paper. Classification uses `data_conditions.yaml`: incomplete condition
 coverage per person is allowed, but every target class must exist in each split.
 The original complete-normal/bag/fast cohort rule remains only in `data_full.yaml`
 for the separate Re-ID workflow. These recipes require separate caches. Source frame gaps
@@ -131,5 +136,14 @@ task-specific classification/retrieval and 30×50 training batches are a differe
 change pretrained video models to 12 frames without a separate experiment, and
 we do not present this pipeline as reproduction of the reported paper scores.
 Training duration does not automatically scale with subject count.
+
+`preparation_diagnostics.json` in the cache is written before split assignment,
+including source, quality-accepted and cohort-selected counts by environment,
+recording rejection reasons and frame-filter counts. It survives a split error;
+on success it also records split coverage. A very small outdoor cohort remains
+a preprocessing/coverage concern even when splitting succeeds. Such a run does
+not establish general outdoor performance. Inspect the diagnostics and QC.
+Existing valid recording caches are reused after a failed split; completed
+manifests are never replaced with different assignments in the same cache.
 
 Validate the import, alias policy and segmentation quality against the full release before training.

@@ -14,6 +14,8 @@ import yaml
 
 from thermal_gait.data.audit import FrameReader
 from thermal_gait.data.splits import validate_splits
+from thermal_gait.data.prepare import preprocessing_version
+from thermal_gait.data.prepare import representation_starts
 from thermal_gait.evaluation.speed import FEATURES, evaluate_speed, foreground_geometry, measure_clip, selected_windows
 from thermal_gait.utils import atomic_json, file_hash, object_hash
 
@@ -50,6 +52,9 @@ def matching_reference_results(root, rows, protocol):
                 for key in ("person_id", "source_recording_id", "split", "frame_indices", "frame_fingerprints", "condition", "environment", "content_fingerprint"):
                     if row[key] != wanted[row["sequence_id"]][key]:
                         raise ValueError(f"different {key}")
+                if not np.array_equal(representation_starts(row, cfg['data']['representation'], 16),
+                                      representation_starts(row, 'thermal', 16)):
+                    raise ValueError('different mask-filtered evaluation windows')
             if cfg["evaluation"]["comparisons"] != protocol["comparisons"]:
                 raise ValueError("different evaluation protocol")
             if cfg["data"]["clip_length"] != 16 or cfg["data"].get("stride", 1) != 1:
@@ -150,7 +155,7 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
     metadata = read_json(cache_root / "preprocessing.json")
     if file_hash(inventory_path) != manifest["inventory_sha256"]:
         raise ValueError("Inventory does not match the prepared manifest")
-    if metadata["version"] != "thermal-foreground-v2" or metadata["recipe_hash"] != manifest["recipe_hash"]:
+    if metadata["version"] != preprocessing_version(metadata['config']) or metadata["recipe_hash"] != manifest["recipe_hash"]:
         raise ValueError("Preprocessing provenance mismatch")
     if config["clip_length"] != 16 or config["eval_clips"] != 4:
         raise ValueError("E17 comparison recipe requires 16-frame clips and four evaluation windows")
@@ -172,7 +177,8 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
         if row["representation"] != "gray":
             raise ValueError("E17 currently supports audited grayscale inputs")
         refs = {ref["index"]: ref for ref in source["frames"]}
-        windows = selected_windows(row["frame_indices"], config["clip_length"], config["eval_clips"])
+        windows = selected_windows(row["frame_indices"], config["clip_length"], config["eval_clips"],
+                                   representation_starts(row, 'thermal', config['clip_length']))
         for index, fingerprint in zip(row["frame_indices"], row["frame_fingerprints"], strict=True):
             if refs[index]["fingerprint"] != fingerprint:
                 raise ValueError("Retained raw-frame fingerprint mismatch")
@@ -228,8 +234,10 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
                     record[feature] = float(np.mean(values)) if all(v is not None for v in values) else None
                 record["camera_valid_clips"] = sum(c["camera_correction_status"] == "ok" for c in clips)
                 measured.append(record)
+                speed = record['image_px_per_frame']
+                display = 'unavailable' if speed is None else f'{speed:.4f} px/frame'
                 print(f"Measured {len(measured)}/{len(rows)}: {row['sequence_id']}, "
-                      f"{record['image_px_per_frame']:.4f} px/frame, camera clips {record['camera_valid_clips']}/{len(clips)}", flush=True)
+                      f"{display}, camera clips {record['camera_valid_clips']}/{len(clips)}", flush=True)
         all_metrics, comparisons = {}, list(references)
         for experiment, feature in FEATURES.items():
             all_metrics[experiment] = {}

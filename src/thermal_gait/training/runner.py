@@ -18,6 +18,7 @@ from torch.utils.tensorboard import SummaryWriter
 import yaml
 
 from thermal_gait.data.dataset import ClipDataset, IdentityBatchSampler
+from thermal_gait.data.prepare import representation_starts
 from thermal_gait.data.splits import validate_splits
 from thermal_gait.evaluation.protocol import evaluate_embeddings, protocol_pairs
 from thermal_gait.models import build_model
@@ -125,6 +126,13 @@ def read_data(cfg):
             raise BlockedExperiment(f"Missing cache: {target}")
         if file_hash(target) != row["cache_sha256"]:
             raise ValueError(f"Cache checksum changed: {target}")
+    if cfg['data']['representation'] in {'silhouette', 'context'}:
+        eligible = [r for r in rows if 'mask_valid_indices' not in r or len(representation_starts(
+            r, cfg['data']['representation'], cfg['data']['clip_length'], cfg['data'].get('stride', 1)))]
+        if len(eligible) != len(rows):
+            print(f"{cfg['data']['representation']}: excluded {len(rows) - len(eligible)} recordings without a valid mask clip; thermal cohort unchanged", flush=True)
+        rows = eligible
+        validate_splits(rows)
     subsets = {s: [r for r in rows if r["split"] == s] for s in ["train", "val", "test"]}
     if cfg["data"].get("train_conditions"):
         subsets["train"] = [r for r in subsets["train"] if r["condition"] in cfg["data"]["train_conditions"]]
@@ -280,6 +288,8 @@ def run(cfg, resume=False, smoke=False):
             "label_mapping": labels,
             "training_identities": sorted({r['person_id'] for r in subsets['train']}) if classification else labels,
             "recording_counts": {k: len(v) for k, v in subsets.items()},
+            "input_representation": cfg['data']['representation'],
+            "selected_recordings": {k: [r['sequence_id'] for r in v] for k, v in subsets.items()},
             "protocol_sha256": object_hash(cfg["evaluation"]),
         })
         latest = run_dir / "latest.pt"
@@ -429,6 +439,7 @@ def run(cfg, resume=False, smoke=False):
                   "benchmark_eligible": bool(not smoke and device.type == "cuda" and "A100" in env.get("gpu", "")
                                              and env.get("gpu_memory_bytes", 0) > 75_000_000_000),
                   "manifest_sha256": manifest_hash, "config_hash": config_hash}
+        status['test_recording_set_sha256'] = object_hash(sorted(r['sequence_id'] for r in subsets['test']))
     except BlockedExperiment as exc:
         status = {"status": "blocked", "reason": str(exc)}
         print(f"BLOCKED {cfg['id']}: {exc}", flush=True)

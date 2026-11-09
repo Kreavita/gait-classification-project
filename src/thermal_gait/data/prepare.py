@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from html import escape
 from collections import defaultdict
 from pathlib import Path
 
@@ -15,6 +16,14 @@ from thermal_gait.data.splits import coverage, make_splits
 from thermal_gait.utils import atomic_json, file_hash, object_hash
 
 PREPROCESS_VERSION = "thermal-foreground-v2"
+RETAIN_VERSION = 'thermal-retain-v3'
+
+
+def preprocessing_version(cfg):
+    mode = cfg.get('mode', 'foreground_v2')
+    if mode not in {'foreground_v2', 'retain_v3'}:
+        raise ValueError('Unknown preprocessing mode: ' + str(mode))
+    return RETAIN_VERSION if mode == 'retain_v3' else PREPROCESS_VERSION
 
 
 def letterbox(image, size, nearest=False):
@@ -31,6 +40,19 @@ def letterbox(image, size, nearest=False):
 
 
 def preprocess_frame(image, cfg):
+    if preprocessing_version(cfg) == RETAIN_VERSION:
+        geometry = retained_geometry(image, cfg)
+        gray, mask = geometry['gray'], geometry['mask']
+        context = gray.copy()
+        context[mask] = geometry['background']
+        return {
+            # Preserve the actual scene, including cold clothing/bags. No mask multiplication.
+            'thermal': letterbox(gray, cfg.get('thermal_size', [128, 128])),
+            'silhouette': geometry['silhouette'],
+            'context': letterbox(context, cfg.get('thermal_size', [128, 128])),
+            'mask_valid': geometry['mask_valid'],
+            'visual_signal': geometry['visual_signal'],
+        }, geometry['quality_flag']
     # JPEG luminance is display intensity, not radiometric temperature.
     image = image.convert("L")
     work_width = cfg.get("work_width", 360)
@@ -72,6 +94,61 @@ def preprocess_frame(image, cfg):
     }, "edge_foreground" if edge else None
 
 
+def retained_geometry(image, cfg):
+    """Full-scene intensity and optional heuristic mask; never invent missing silhouettes.
+
+    Both display polarities are considered. A detection remains a heuristic, not
+    verified person segmentation. The same function supplies E17 scene geometry.
+    """
+    image = image.convert('L')
+    width = cfg.get('work_width', 360)
+    height = max(1, round(image.height * width / image.width))
+    gray = np.asarray(image.resize((width, height), Image.Resampling.BOX)).copy()
+    allowed = np.ones_like(gray, dtype=bool)
+    for x0, y0, x1, y1 in cfg.get('exclude_regions', []):
+        allowed[int(y0 * height):int(y1 * height), int(x0 * width):int(x1 * width)] = False
+    if not allowed.any():
+        raise ValueError('No image area remains after overlay exclusion')
+    background = int(np.median(gray[allowed]))
+    visual_signal = bool(np.ptp(gray[allowed]) > 0)
+    gray[~allowed] = background
+    candidates = []
+    for polarity in (1, -1):
+        signal = gray if polarity == 1 else 255 - gray
+        base = background if polarity == 1 else 255 - background
+        threshold, _ = cv2.threshold(signal[allowed].reshape(-1, 1), 0, 255,
+                                     cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        binary = ((signal > max(threshold, base + cfg.get('mask_minimum_contrast', 3))) & allowed).astype(np.uint8)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        binary[~allowed] = 0
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+        for i in range(1, count):
+            x, y, w, h, area = stats[i]
+            if (cfg.get('mask_min_area', .001) <= area / gray.size <= cfg.get('mask_max_area', .55)
+                    and h >= cfg.get('mask_min_height_width_ratio', .5) * w):
+                candidates.append((int(area), polarity, labels == i))
+    mask = np.zeros_like(gray, dtype=bool)
+    silhouette = np.zeros(cfg.get('silhouette_size', [64, 44]), dtype=np.uint8)
+    centroid, body_height = None, None
+    flag = 'no_mask' if visual_signal else 'flat_frame'
+    scale = np.array([image.width / width, image.height / height])
+    if candidates:
+        # Stable area ranking; prefer bright polarity only on an exact area tie.
+        _, polarity, selected = max(candidates, key=lambda c: (c[0], c[1]))
+        mask = binary_fill_holes(selected) & allowed
+        ys, xs = np.where(mask)
+        x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+        silhouette = letterbox((mask[y0:y1, x0:x1] * 255).astype(np.uint8),
+                                cfg.get('silhouette_size', [64, 44]), nearest=True)
+        centroid = (np.array([xs.mean(), ys.mean()]) + .5) * scale - .5
+        body_height = float((y1 - y0) * scale[1])
+        edge = x0 == 0 or y0 == 0 or x1 == width or y1 == height
+        flag = ('edge_' if edge else '') + ('dark_mask' if polarity == -1 else 'bright_mask')
+    return dict(gray=gray, allowed=allowed, mask=mask, silhouette=silhouette,
+                mask_valid=bool(mask.any()), visual_signal=visual_signal, background=background,
+                centroid=centroid, height=body_height, scale=scale, quality_flag=flag)
+
+
 def valid_starts(indices, clip_length, stride=1):
     if clip_length < 1 or stride < 1:
         raise ValueError("Clip length and stride must be positive")
@@ -83,6 +160,19 @@ def valid_starts(indices, clip_length, stride=1):
     bad = np.concatenate(([0], np.cumsum(np.diff(indices) != 1)))
     starts = np.arange(len(indices) - span + 1)
     return starts[(bad[starts + span - 1] - bad[starts]) == 0]
+
+
+def representation_starts(row, representation, clip_length, stride=1):
+    """All contiguous scene clips; mask-dependent inputs additionally require real masks."""
+    starts = valid_starts(row['frame_indices'], clip_length, stride)
+    if representation == 'thermal' and 'visual_signal_indices' in row:
+        signal = np.isin(row['frame_indices'], row['visual_signal_indices'])
+        starts = starts[signal[starts[:, None] + np.arange(clip_length) * stride].any(axis=1)]
+    if representation in {'silhouette', 'context'} and 'mask_valid_indices' in row:
+        valid = np.isin(row['frame_indices'], row['mask_valid_indices'])
+        offsets = np.arange(clip_length) * stride
+        starts = starts[valid[starts[:, None] + offsets].all(axis=1)]
+    return starts
 
 
 def select_cohort(rows, required_conditions):
@@ -112,17 +202,18 @@ def prepare(cfg):
     cache = Path(cfg["cache_root"])
     cache.mkdir(parents=True, exist_ok=True)
     pre = cfg["preprocessing"]
+    version = preprocessing_version(pre)
     split_spec = {"seed": cfg.get("split_seed", 42), "fractions": cfg.get("split_fractions", [0.7, 0.15, 0.15])}
     split_spec["stratify_environment"] = cfg.get("stratify_environment", False)
     cohort_spec = {"minimum_clip_length": cfg.get("minimum_clip_length", 16),
                    "required_conditions": cfg.get("required_conditions", [])}
-    recipe = object_hash({"version": PREPROCESS_VERSION, "preprocessing": pre, "split": split_spec,
+    recipe = object_hash({"version": version, "preprocessing": pre, "split": split_spec,
                           "cohort": cohort_spec, "inventory_hash": file_hash(inventory_path),
                           "representation": cfg["representation"]})
     metadata = cache / "preprocessing.json"
     if metadata.exists() and json.loads(metadata.read_text())["recipe_hash"] != recipe:
         raise ValueError("Cache recipe changed. Use a new cache_root; existing caches are immutable.")
-    atomic_json(metadata, {"recipe_hash": recipe, "version": PREPROCESS_VERSION, "config": pre,
+    atomic_json(metadata, {"recipe_hash": recipe, "version": version, "config": pre,
                            "split": split_spec, "cohort": cohort_spec})
     source_rows = [r for r in inventory["recordings"] if r["representation"] == cfg["representation"]]
     prepared, rejected = [], []
@@ -142,18 +233,34 @@ def prepare(cfg):
                 prepared.append(saved)
                 continue
             arrays = {"thermal": [], "silhouette": [], "context": []}
-            indices, reasons = [], {}
+            indices, reasons, mask_valid_indices, visual_signal_indices = [], {}, [], []
+            has_visual_signal = False
             for ref in row["frames"]:
                 result, reason = preprocess_frame(reader.read(ref), pre)
                 if reason:
                     reasons[reason] = reasons.get(reason, 0) + 1
                 if result is not None:
                     indices.append(ref["index"])
+                    has_visual_signal |= result.get('visual_signal', True)
+                    if result.get('visual_signal', True):
+                        visual_signal_indices.append(ref['index'])
+                    if result.get('mask_valid', True):
+                        mask_valid_indices.append(ref['index'])
                     for key in arrays:
                         arrays[key].append(result[key])
+            if version == RETAIN_VERSION and not has_visual_signal:
+                rejected.append({'sequence_id': row['sequence_id'], 'reason': 'no_visual_signal',
+                                 'valid_frames': len(indices), 'rejections': reasons})
+                continue
             if not len(valid_starts(indices, cfg.get("minimum_clip_length", 16))):
                 rejected.append({"sequence_id": row["sequence_id"], "reason": "no_contiguous_clip",
                                  "valid_frames": len(indices), "rejections": reasons})
+                continue
+            if version == RETAIN_VERSION and not len(representation_starts(
+                    {'frame_indices': indices, 'visual_signal_indices': visual_signal_indices},
+                    'thermal', cfg.get('minimum_clip_length', 16))):
+                rejected.append({'sequence_id': row['sequence_id'], 'reason': 'no_contiguous_signal_clip',
+                                 'valid_frames': len(indices), 'rejections': reasons})
                 continue
             values = {key: np.stack(value) for key, value in arrays.items()}
             temp = target.with_suffix(".tmp")
@@ -168,6 +275,10 @@ def prepare(cfg):
                 "recipe_hash": recipe, "cache_sha256": file_hash(target),
                 "frame_fingerprints": [ref["fingerprint"] for ref in row["frames"] if ref["index"] in kept_indices],
             })
+            if version == RETAIN_VERSION:
+                saved['mask_valid_indices'] = mask_valid_indices
+                saved['visual_signal_indices'] = visual_signal_indices
+                saved['thermal_input'] = 'full_scene_with_overlay_exclusion'
             atomic_json(sidecar, saved)
             prepared.append(saved)
             # One sheet per recording, deliberately pseudonymous.
@@ -177,12 +288,51 @@ def prepare(cfg):
             for col, i in enumerate(picks):
                 sheet.paste(Image.fromarray(values["thermal"][i]).resize((128, 128)), (128 * col, 20))
                 sheet.paste(Image.fromarray(values["silhouette"][i]).resize((88, 128)), (128 * col + 20, 152))
-                draw.text((128 * col + 3, 3), str(indices[i]), fill=255)
+                label = str(indices[i]) + (' NO MASK' if indices[i] not in mask_valid_indices else '')
+                draw.text((128 * col + 3, 3), label, fill=255)
             sheet.save(qc_dir / (row["sequence_id"] + ".png"))
             print(f"Prepared {n + 1}/{len(source_rows)}: {row['sequence_id']} ({len(indices)} frames)", flush=True)
     selected, excluded = select_cohort(prepared, cohort_spec["required_conditions"])
+    # Persist quality diagnostics even if split assignment or later validation fails.
+    def environment_counts(records):
+        return {env: {'identities': len({r['person_id'] for r in records if r['environment'] == env}),
+                      'recordings': sum(r['environment'] == env for r in records)}
+                for env in sorted({r['environment'] for r in source_rows})}
+    by_id = {r['sequence_id']: r for r in source_rows}
+    diagnostics = {
+        'recipe_hash': recipe,
+        'source': environment_counts(source_rows),
+        'quality_accepted': environment_counts(prepared),
+        'cohort_selected': environment_counts(selected),
+        'rejected': [{**r, 'environment': by_id[r['sequence_id']]['environment']} for r in rejected + excluded],
+        'accepted_frame_rejections': {r['sequence_id']: r.get('preprocessing_rejections', {}) for r in prepared},
+        'representation_coverage': {rep: environment_counts([
+            r for r in selected if len(representation_starts(r, rep, cohort_spec['minimum_clip_length']))])
+            for rep in ('thermal', 'silhouette', 'context')},
+    }
+    diagnostics_path = cache / 'preparation_diagnostics.json'
+    atomic_json(diagnostics_path, diagnostics)
+    cards = []
+    for row in prepared:
+        sequence = escape(row['sequence_id'], quote=True)
+        mask_count = len(row.get('mask_valid_indices', row['frame_indices']))
+        cards.append(f'<article><h2>{sequence}</h2><p>{escape(row["environment"])} / '
+                     f'{escape(row["condition"])}; {len(row["frame_indices"])} frames; '
+                     f'{mask_count} detected masks</p><a href="{sequence}.png">'
+                     f'<img loading="lazy" src="{sequence}.png" alt="Scene and mask samples"></a></article>')
+    (qc_dir / 'index.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<title>Preprocessing review</title><style>body{font:16px sans-serif;margin:2rem;background:#eee}'
+        'article{background:white;padding:1rem;margin:1rem 0}img{max-width:100%;height:auto}h2{font-size:1rem}</style>'
+        '<h1>Preprocessing review</h1><p>Top: intensity input. Bottom: detected mask. '
+        'NO MASK frames are retained for thermal models but excluded from mask-dependent clips. '
+        'Detections are heuristic and require visual assessment.</p>' + ''.join(cards) + '</html>')
+    print('Preparation coverage: ' + json.dumps({k: diagnostics[k] for k in ('source', 'quality_accepted', 'cohort_selected')}), flush=True)
+    print(f'Preparation diagnostics: {diagnostics_path}', flush=True)
     cohort_hash = object_hash(sorted(r["sequence_id"] for r in selected))
     assigned = make_splits(selected, split_spec["seed"], split_spec["fractions"], split_spec["stratify_environment"])
+    diagnostics['splits'] = {s: environment_counts([r for r in assigned if r['split'] == s])
+                             for s in ('train', 'val', 'test')}
+    atomic_json(diagnostics_path, diagnostics)
     manifest = {
         "schema_version": 2, "recipe_hash": recipe, "inventory_sha256": file_hash(inventory_path),
         "split_seed": split_spec["seed"], "split_fractions": split_spec["fractions"],
