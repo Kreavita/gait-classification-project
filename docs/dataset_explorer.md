@@ -29,7 +29,7 @@ The gallery exposes original folder/video labels to its viewers.
 - Sequence inspector: synchronized original and processing view, frame slider,
   adjustable preview FPS and 360/640/960-pixel presets. PNG/JPEG source sequences,
   including grayscale sequences, play as successive on-demand HTTP JPEG frames.
-- Steps: original, live detection box, live thermal/silhouette/background, and
+- Steps: original, live mask overlay and detection box, live thermal/silhouette/background, and
   actual saved thermal/silhouette/background cache. Missing cached frames are
   labelled rather than silently replaced by a different frame.
 - Filter inspection: source frame index, cached retention, cached mask validity,
@@ -43,6 +43,17 @@ current caches do not store ground-truth person boxes. When a cache is supplied,
 its stored preprocessing config is used. The live calculation uses current
 source code; the cached panels show the actual saved arrays. Neither browsing
 nor changing a view marks labels reviewed or modifies training inputs.
+
+For `background_v4`, the additional **estimated background** and **difference ×4**
+views explain what caused the foreground decision. The inspector reports
+candidate count, changed image fraction, brightness offset, tracking rejection
+reason and the indices used to estimate the background. It explicitly marks the
+use of future frames. The initial request reads up to 48 spread-out source frames
+for background statistics. A seek replays tracking through preceding frames;
+backward seeks replay from the beginning. This can add latency, especially with
+ZIP fallback, but requires no full extraction or completed preparation. Two
+recording states are kept in memory, each containing background statistics and
+only its latest geometry. See [the v4 protocol](preprocessing_v4.md).
 
 Catalog and prepared metadata are snapshots at server start. Restart the server
 after a new audit/preparation. Partial recording caches are inspectable before

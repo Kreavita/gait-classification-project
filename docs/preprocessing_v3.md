@@ -1,6 +1,7 @@
 # Retention-oriented preprocessing (v3)
 
-The full-release entrypoint now uses `thermal-retain-v3`. The old v2 routine
+Historical protocol: the full-release entrypoint now uses [background-v4](preprocessing_v4.md).
+`thermal-retain-v3` remains available through `mode: retain_v3`. The old v2 routine
 remains available for historical configurations. This is a different input
 protocol and needs new caches and runs; it is not a compatible resume of v2.
 

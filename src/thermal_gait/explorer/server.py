@@ -23,13 +23,14 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from thermal_gait.data.audit import FrameReader
-from thermal_gait.data.prepare import preprocess_frame, representation_starts
+from thermal_gait.data.prepare import preprocess_frame, representation_starts, preprocessing_version, BACKGROUND_VERSION
+from thermal_gait.data.temporal import TemporalSequence
 from thermal_gait.evaluation.speed import foreground_geometry
 from thermal_gait.utils import load_config, file_hash
 from thermal_gait.data.storage import open_source
 
 WEB = Path(__file__).parent / 'web'
-STAGES = ('raw', 'overlay', 'live_thermal', 'live_silhouette', 'live_context',
+STAGES = ('raw', 'overlay', 'live_thermal', 'live_silhouette', 'live_context', 'live_background', 'live_difference',
           'cached_thermal', 'cached_silhouette', 'cached_context')
 PRESETS = {'fast': (360, 65), 'balanced': (640, 82), 'detail': (960, 92)}
 
@@ -84,6 +85,7 @@ class Explorer:
                 key = hashlib.sha256((str(a.get('archive')) + '|' + a['path']).encode()).hexdigest()[:20]
                 self.assets[key] = a
         self.arrays, self.jpeg = OrderedDict(), OrderedDict()
+        self.temporal = OrderedDict()
         self.lock = threading.RLock()
         self.media_slots = threading.BoundedSemaphore(4)
         self.transcodes = threading.BoundedSemaphore(2)
@@ -137,6 +139,18 @@ class Explorer:
         if ref.get('archive'):
             safe_path(self.root, ref['archive'])
 
+    def geometry(self, key, position, image=None):
+        if preprocessing_version(self.pre) != BACKGROUND_VERSION:
+            return foreground_geometry(image if image is not None else self.reader.read(self.rows[key]['frames'][position]), self.pre)
+        with self.lock:
+            if key not in self.temporal:
+                # Background statistics and one last frame only; no raw sequence cache.
+                while len(self.temporal) >= 2:
+                    self.temporal.popitem(last=False)
+                self.temporal[key] = TemporalSequence(self.reader, self.rows[key]['frames'], self.pre)
+            self.temporal.move_to_end(key)
+            return self.temporal[key].at(position)
+
     @contextmanager
     def member(self, asset):
         self.validate_ref(asset)
@@ -189,8 +203,19 @@ class Explorer:
         else:
             with self.lock:
                 picture = self.reader.read(ref)
-            if stage.startswith('live_'):
-                result, reason = preprocess_frame(picture, self.pre)
+            if stage in {'live_background', 'live_difference'}:
+                geometry = self.geometry(key, position, picture)
+                field = 'background_image' if stage == 'live_background' else 'difference'
+                if field not in geometry:
+                    raise ValueError('Background/difference views require background_v4')
+                values = geometry[field]
+                if field == 'difference':
+                    values = np.minimum(values.astype(np.uint16)*4, 255).astype(np.uint8)
+                picture = Image.fromarray(values).convert('RGB')
+                note += ' | background-v4' + (' difference x4' if field == 'difference' else ' offline temporal median')
+            elif stage.startswith('live_'):
+                geometry = self.geometry(key, position, picture) if preprocessing_version(self.pre) == BACKGROUND_VERSION else None
+                result, reason = preprocess_frame(picture, self.pre, geometry)
                 if result is None:
                     picture = Image.new('RGB', (640, 360), '#202631')
                     note += ' | ' + str(reason)
@@ -199,9 +224,13 @@ class Explorer:
                     note += ' | ' + str(reason or 'detected')
             elif stage == 'overlay':
                 try:
-                    geometry = foreground_geometry(picture, self.pre)
+                    geometry = self.geometry(key, position, picture)
                     ys, xs = np.where(geometry['mask'])
                     if len(xs):
+                        # Display the selected mask itself, in addition to its bounding box.
+                        mask = Image.fromarray((geometry['mask']*255).astype(np.uint8)).resize(picture.size, Image.Resampling.NEAREST)
+                        tinted = Image.blend(picture, Image.new('RGB', picture.size, '#45f0bb'), .35)
+                        picture = Image.composite(tinted, picture, mask)
                         sx, sy = geometry['scale']
                         box = (xs.min()*sx, ys.min()*sy, (xs.max()+1)*sx, (ys.max()+1)*sy)
                         ImageDraw.Draw(picture).rectangle(box, outline='#45f0bb', width=max(2, picture.width//250))
@@ -238,11 +267,15 @@ class Explorer:
                   'cached_mask_valid': bool(cached and ref['index'] in cached.get('mask_valid_indices', cached['frame_indices'])),
                   'box_source': 'recomputed heuristic, not stored annotation / not ground truth'}
         try:
-            g = foreground_geometry(image, self.pre)
+            g = self.geometry(key, position, image)
             ys, xs = np.where(g['mask'])
             result.update(detection=bool(len(xs)), reason=g.get('quality_flag', 'legacy foreground'),
                           image_contrast=int(np.ptp(g['gray'][g['allowed']])),
                           mask_area_fraction=float(g['mask'].mean()))
+            if 'candidate_count' in g:
+                result.update(candidate_count=g['candidate_count'], changed_fraction=g['changed_fraction'],
+                              exposure_offset=g['exposure_offset'], uses_future_frames=True,
+                              background_estimation=g['background_estimation'])
             result['bbox_source_pixels'] = ([float(xs.min()*g['scale'][0]), float(ys.min()*g['scale'][1]),
                                              float((xs.max()+1)*g['scale'][0]), float((ys.max()+1)*g['scale'][1])]
                                             if len(xs) else None)

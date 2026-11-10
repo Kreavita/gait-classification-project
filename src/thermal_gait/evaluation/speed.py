@@ -14,7 +14,7 @@ from PIL import Image
 from scipy.ndimage import binary_fill_holes
 from scipy.stats import theilslopes
 
-from thermal_gait.data.prepare import letterbox, valid_starts, retained_geometry, preprocessing_version, RETAIN_VERSION
+from thermal_gait.data.prepare import letterbox, valid_starts, retained_geometry, preprocessing_version, RETAIN_VERSION, BACKGROUND_VERSION
 from thermal_gait.evaluation.metrics import retrieval
 from thermal_gait.evaluation.protocol import protocol_pairs
 
@@ -43,6 +43,8 @@ def foreground_geometry(image, cfg):
     The runner checks the resulting silhouette against every sampled cached
     silhouette. Existing preprocessing and caches are deliberately unchanged.
     """
+    if preprocessing_version(cfg) == BACKGROUND_VERSION:
+        raise ValueError('background_v4 requires recording-local TemporalSequence geometry')
     if preprocessing_version(cfg) == RETAIN_VERSION:
         return retained_geometry(image, cfg)
     image = image.convert("L")

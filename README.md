@@ -23,5 +23,6 @@ Start with `bash scripts/run_full_chain.sh --audit-only`. After the audit passes
 - [Full-dataset import](docs/full_dataset.md)
 - [Classification protocols](docs/classification.md)
 - [Retrieval evaluation](docs/evaluation_protocol.md)
+- [Thermal preprocessing](docs/preprocessing_v4.md)
 - [Inspection tools](docs/dataset_explorer.md)
 - [Classical motion measurement](docs/classical_speed.md)

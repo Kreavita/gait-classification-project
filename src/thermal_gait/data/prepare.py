@@ -14,6 +14,7 @@ from scipy.ndimage import binary_fill_holes
 from thermal_gait.data.audit import FrameReader
 from thermal_gait.data.splits import coverage, make_splits
 from thermal_gait.utils import atomic_json, file_hash, object_hash
+from thermal_gait.data.temporal import VERSION as BACKGROUND_VERSION, TemporalSequence
 
 PREPROCESS_VERSION = "thermal-foreground-v2"
 RETAIN_VERSION = 'thermal-retain-v3'
@@ -21,8 +22,10 @@ RETAIN_VERSION = 'thermal-retain-v3'
 
 def preprocessing_version(cfg):
     mode = cfg.get('mode', 'foreground_v2')
-    if mode not in {'foreground_v2', 'retain_v3'}:
+    if mode not in {'foreground_v2', 'retain_v3', 'background_v4'}:
         raise ValueError('Unknown preprocessing mode: ' + str(mode))
+    if mode == 'background_v4':
+        return BACKGROUND_VERSION
     return RETAIN_VERSION if mode == 'retain_v3' else PREPROCESS_VERSION
 
 
@@ -39,12 +42,16 @@ def letterbox(image, size, nearest=False):
     return out
 
 
-def preprocess_frame(image, cfg):
-    if preprocessing_version(cfg) == RETAIN_VERSION:
-        geometry = retained_geometry(image, cfg)
+def preprocess_frame(image, cfg, geometry=None):
+    version = preprocessing_version(cfg)
+    if version in {RETAIN_VERSION, BACKGROUND_VERSION}:
+        if version == BACKGROUND_VERSION and geometry is None:
+            raise ValueError('background_v4 requires recording-local TemporalSequence geometry')
+        geometry = geometry if geometry is not None else retained_geometry(image, cfg)
         gray, mask = geometry['gray'], geometry['mask']
         context = gray.copy()
-        context[mask] = geometry['background']
+        context[mask] = (geometry['background_image'][mask] if 'background_image' in geometry
+                         else geometry['background'])
         return {
             # Preserve the actual scene, including cold clothing/bags. No mask multiplication.
             'thermal': letterbox(gray, cfg.get('thermal_size', [128, 128])),
@@ -163,7 +170,7 @@ def valid_starts(indices, clip_length, stride=1):
 
 
 def representation_starts(row, representation, clip_length, stride=1):
-    """All contiguous scene clips; mask-dependent inputs additionally require real masks."""
+    """All contiguous scene clips; mask-dependent inputs require accepted masks."""
     starts = valid_starts(row['frame_indices'], clip_length, stride)
     if representation == 'thermal' and 'visual_signal_indices' in row:
         signal = np.isin(row['frame_indices'], row['visual_signal_indices'])
@@ -235,8 +242,24 @@ def prepare(cfg):
             arrays = {"thermal": [], "silhouette": [], "context": []}
             indices, reasons, mask_valid_indices, visual_signal_indices = [], {}, [], []
             has_visual_signal = False
-            for ref in row["frames"]:
-                result, reason = preprocess_frame(reader.read(ref), pre)
+            if version == BACKGROUND_VERSION and not len(valid_starts(
+                    [ref['index'] for ref in row['frames']], cfg.get('minimum_clip_length', 16))):
+                rejected.append({'sequence_id': row['sequence_id'], 'reason': 'no_contiguous_clip',
+                                 'valid_frames': len(row['frames']), 'rejections': {}})
+                continue
+            temporal = TemporalSequence(reader, row['frames'], pre) if version == BACKGROUND_VERSION else None
+            qc_positions = set(np.linspace(0, len(row['frames']) - 1, min(8, len(row['frames']))).astype(int))
+            qc_geometry, mask_diagnostics = {}, []
+            for position, ref in enumerate(row["frames"]):
+                geometry = temporal.at(position) if temporal else None
+                result, reason = preprocess_frame(None if temporal else reader.read(ref), pre, geometry)
+                if temporal:
+                    mask_diagnostics.append({'index': ref['index'], 'reason': reason,
+                        'candidate_count': geometry['candidate_count'],
+                        'changed_fraction': geometry['changed_fraction'],
+                        'exposure_offset': geometry['exposure_offset']})
+                    if position in qc_positions:
+                        qc_geometry[position] = geometry
                 if reason:
                     reasons[reason] = reasons.get(reason, 0) + 1
                 if result is not None:
@@ -248,7 +271,7 @@ def prepare(cfg):
                         mask_valid_indices.append(ref['index'])
                     for key in arrays:
                         arrays[key].append(result[key])
-            if version == RETAIN_VERSION and not has_visual_signal:
+            if version in {RETAIN_VERSION, BACKGROUND_VERSION} and not has_visual_signal:
                 rejected.append({'sequence_id': row['sequence_id'], 'reason': 'no_visual_signal',
                                  'valid_frames': len(indices), 'rejections': reasons})
                 continue
@@ -256,7 +279,7 @@ def prepare(cfg):
                 rejected.append({"sequence_id": row["sequence_id"], "reason": "no_contiguous_clip",
                                  "valid_frames": len(indices), "rejections": reasons})
                 continue
-            if version == RETAIN_VERSION and not len(representation_starts(
+            if version in {RETAIN_VERSION, BACKGROUND_VERSION} and not len(representation_starts(
                     {'frame_indices': indices, 'visual_signal_indices': visual_signal_indices},
                     'thermal', cfg.get('minimum_clip_length', 16))):
                 rejected.append({'sequence_id': row['sequence_id'], 'reason': 'no_contiguous_signal_clip',
@@ -275,21 +298,39 @@ def prepare(cfg):
                 "recipe_hash": recipe, "cache_sha256": file_hash(target),
                 "frame_fingerprints": [ref["fingerprint"] for ref in row["frames"] if ref["index"] in kept_indices],
             })
-            if version == RETAIN_VERSION:
+            if version in {RETAIN_VERSION, BACKGROUND_VERSION}:
                 saved['mask_valid_indices'] = mask_valid_indices
                 saved['visual_signal_indices'] = visual_signal_indices
                 saved['thermal_input'] = 'full_scene_with_overlay_exclusion'
+            if temporal:
+                saved['background_estimation'] = temporal.tracker.summary
+                saved['mask_diagnostics'] = mask_diagnostics
             atomic_json(sidecar, saved)
             prepared.append(saved)
             # One sheet per recording, deliberately pseudonymous.
             picks = np.linspace(0, len(indices) - 1, min(8, len(indices))).astype(int)
-            sheet = Image.new("L", (128 * len(picks), 280))
+            sheet = Image.new("RGB", (128 * len(picks), 560 if temporal else 280))
             draw = ImageDraw.Draw(sheet)
             for col, i in enumerate(picks):
                 sheet.paste(Image.fromarray(values["thermal"][i]).resize((128, 128)), (128 * col, 20))
                 sheet.paste(Image.fromarray(values["silhouette"][i]).resize((88, 128)), (128 * col + 20, 152))
                 label = str(indices[i]) + (' NO MASK' if indices[i] not in mask_valid_indices else '')
-                draw.text((128 * col + 3, 3), label, fill=255)
+                draw.text((128 * col + 3, 3), label, fill='white')
+                if temporal:
+                    g = qc_geometry[i]
+                    sheet.paste(Image.fromarray(letterbox(g['background_image'], [128, 128])).convert('RGB'), (128 * col, 292))
+                    sheet.paste(Image.fromarray(letterbox(np.minimum(g['difference'].astype(np.uint16)*4, 255).astype(np.uint8), [128, 128])).convert('RGB'), (128 * col, 432))
+                    ys, xs = np.where(g['mask'])
+                    if len(xs):
+                        th, tw = values['thermal'][i].shape
+                        factor = min(tw/g['gray'].shape[1], th/g['gray'].shape[0])
+                        dx = (tw-round(g['gray'].shape[1]*factor))//2
+                        dy = (th-round(g['gray'].shape[0]*factor))//2
+                        draw.rectangle((128*col+(dx+xs.min()*factor)*128/tw, 20+(dy+ys.min()*factor)*128/th,
+                                        128*col+(dx+(xs.max()+1)*factor)*128/tw,
+                                        20+(dy+(ys.max()+1)*factor)*128/th), outline='#45f0bb')
+                    draw.text((128*col+3, 280), 'background', fill='white')
+                    draw.text((128*col+3, 420), 'difference x4', fill='white')
             sheet.save(qc_dir / (row["sequence_id"] + ".png"))
             print(f"Prepared {n + 1}/{len(source_rows)}: {row['sequence_id']} ({len(indices)} frames)", flush=True)
     selected, excluded = select_cohort(prepared, cohort_spec["required_conditions"])
@@ -323,7 +364,8 @@ def prepare(cfg):
     (qc_dir / 'index.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8">'
         '<title>Preprocessing review</title><style>body{font:16px sans-serif;margin:2rem;background:#eee}'
         'article{background:white;padding:1rem;margin:1rem 0}img{max-width:100%;height:auto}h2{font-size:1rem}</style>'
-        '<h1>Preprocessing review</h1><p>Top: intensity input. Bottom: detected mask. '
+        '<h1>Preprocessing review</h1><p>Row 1: intensity input. Row 2: detected mask. '
+        'Background-v4 adds rows 3/4: estimated background and absolute difference (display x4). '
         'NO MASK frames are retained for thermal models but excluded from mask-dependent clips. '
         'Detections are heuristic and require visual assessment.</p>' + ''.join(cards) + '</html>')
     print('Preparation coverage: ' + json.dumps({k: diagnostics[k] for k in ('source', 'quality_accepted', 'cohort_selected')}), flush=True)

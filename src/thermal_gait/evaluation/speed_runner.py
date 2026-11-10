@@ -15,7 +15,8 @@ import yaml
 from thermal_gait.data.audit import FrameReader
 from thermal_gait.data.storage import source_exists
 from thermal_gait.data.splits import validate_splits
-from thermal_gait.data.prepare import preprocessing_version
+from thermal_gait.data.prepare import preprocessing_version, BACKGROUND_VERSION
+from thermal_gait.data.temporal import TemporalSequence
 from thermal_gait.data.prepare import representation_starts
 from thermal_gait.evaluation.speed import FEATURES, evaluate_speed, foreground_geometry, measure_clip, selected_windows
 from thermal_gait.utils import atomic_json, file_hash, object_hash
@@ -198,6 +199,7 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
                     Path(__file__).with_name("protocol.py"), Path(__file__).with_name("metrics.py"),
                     Path(__file__).parents[1] / "data/prepare.py", Path(__file__).parents[1] / "data/audit.py",
                     Path(__file__).parents[1] / "data/storage.py",
+                    Path(__file__).parents[1] / "data/temporal.py",
                     Path(__file__).parents[1] / "data/splits.py"]
     atomic_json(out / "provenance.json", {
         "method": "E17 classical image-plane centroid speed v1", "config": config, "protocol": protocol,
@@ -217,12 +219,17 @@ def run_speed(data_root, inventory_path, cache_root, out, config, protocol, refe
             for row, refs, windows, cache_path in plans:
                 frame_map = {index: i for i, index in enumerate(row["frame_indices"])}
                 geometry = {}
+                source_refs = sorted(refs.values(), key=lambda r: r['index'])
+                positions = {r['index']: p for p, r in enumerate(source_refs)}
+                temporal = (TemporalSequence(reader, source_refs, metadata['config'])
+                            if metadata['version'] == BACKGROUND_VERSION else None)
                 with np.load(cache_path, allow_pickle=False) as cached:
                     if cached["frame_indices"].tolist() != row["frame_indices"]:
                         raise ValueError("Cache frame-index order mismatch")
                     silhouettes = cached["silhouette"]
                     for index in sorted({i for window in windows for i in window}):
-                        frame = foreground_geometry(reader.read(refs[index]), metadata["config"])
+                        frame = (temporal.at(positions[index]) if temporal else
+                                 foreground_geometry(reader.read(refs[index]), metadata["config"]))
                         if not np.array_equal(frame["silhouette"], silhouettes[frame_map[index]]):
                             raise ValueError("Recomputed foreground differs from the original experiment cache")
                         geometry[index] = frame

@@ -2,9 +2,9 @@
 set -euo pipefail
 : "${DATA_ROOT:?Set DATA_ROOT to the ZIP fallback directory or extracted dataset root}"
 : "${WORK_ROOT:?Set WORK_ROOT to persistent Coder storage}"
-export CACHE_ROOT="${CACHE_ROOT:-$WORK_ROOT/cache_v1}"
+export CACHE_ROOT="${CACHE_ROOT:-$WORK_ROOT/cache_background_v4}"
 export MANIFEST_ROOT="${MANIFEST_ROOT:-$WORK_ROOT/manifests}"
-export RUNS_ROOT="${RUNS_ROOT:-$WORK_ROOT/runs}"
+export RUNS_ROOT="${RUNS_ROOT:-$WORK_ROOT/runs_background_v4}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$WORK_ROOT/.cache}"
 export MPLCONFIGDIR="${MPLCONFIGDIR:-$XDG_CACHE_HOME/matplotlib}"
 export HF_HOME="${HF_HOME:-$XDG_CACHE_HOME/huggingface}"
