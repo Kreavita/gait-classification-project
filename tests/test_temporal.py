@@ -179,6 +179,15 @@ def test_pipeline_cache_qc_and_explorer_agree(prepared_v4):
             assert app.inspect(key, position)['detection']
     for stage in ['overlay', 'live_silhouette', 'live_background', 'live_difference']:
         assert Image.open(io.BytesIO(app.frame(key, 20, stage, 'fast'))).width > 0
+    previous = app.geometry(key, 20)['mask'].copy()
+    state = app.temporal[key]
+    app.set_exclusions(key, [[0, .15, .75, .9]])
+    changed = app.geometry(key, 20)
+    assert app.temporal[key] is not state
+    assert not (changed['mask'] & ~changed['allowed']).any()
+    assert not np.array_equal(changed['mask'], previous)
+    app.set_exclusions(key, None)
+    assert np.array_equal(app.geometry(key, 20)['mask'], previous)
 
 
 def test_classical_speed_replays_background_preprocessing(prepared_v4, tmp_path, monkeypatch):

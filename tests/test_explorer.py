@@ -165,3 +165,43 @@ def test_extraction_rejects_zip_traversal(sample, monkeypatch):
     with pytest.raises(ValueError,match='Unsafe'):
         extract(root,root/'extracted',malicious)
     assert not (root/'escape.txt').exists()
+
+
+def test_exclusion_preview_uses_filtered_pixels_without_changing_source(service):
+    base, app = service
+    key = 'rec_test_gray'
+    archive = app.root / 'part.zip'
+    original = archive.read_bytes()
+    before = app.frame(key, 0, 'overlay', 'fast')
+    regions = [[.3, .15, .7, .85]]
+    request = Request(base+'/api/exclusions/'+key, data=json.dumps({'regions': regions}).encode(),
+                      headers={'Content-Type': 'application/json'}, method='POST')
+    with urlopen(request) as response:
+        detail = json.load(response)
+    assert detail['preview_override'] and detail['preprocessing']['exclude_regions'] == regions
+    assert app.pre.get('exclude_regions', []) == []
+    geometry = app.geometry(key, 0)
+    assert not (geometry['mask'] & ~geometry['allowed']).any()
+    assert np.unique(geometry['gray'][~geometry['allowed']]).tolist() == [30]
+    inspection = app.inspect(key, 0)
+    assert inspection['excluded_pixels'] > 0
+    assert inspection['mask_pixels_in_excluded_regions'] == 0
+    for stage in ['exclusions', 'detector_input', 'overlay']:
+        assert Image.open(io.BytesIO(app.frame(key, 0, stage, 'fast'))).width > 0
+    assert app.frame(key, 0, 'overlay', 'fast') != before
+    assert archive.read_bytes() == original
+    request.data = json.dumps({'regions': None}).encode()
+    with urlopen(request) as response:
+        assert not json.load(response)['preview_override']
+    assert app.frame(key, 0, 'overlay', 'fast') == before
+
+
+@pytest.mark.parametrize('regions', [[[.8, 0, .2, 1]], [[0, 0, 1, 1]], [[0, 0, 2, 1]], 'bad'])
+def test_preview_rejects_invalid_rectangles(service, regions):
+    base, app = service
+    request = Request(base+'/api/exclusions/rec_test_gray', data=json.dumps({'regions': regions}).encode(),
+                      headers={'Content-Type': 'application/json'}, method='POST')
+    with pytest.raises(HTTPError) as error:
+        urlopen(request)
+    assert error.value.code == 400
+    assert not app.preview_regions

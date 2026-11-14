@@ -59,6 +59,34 @@ Catalog and prepared metadata are snapshots at server start. Restart the server
 after a new audit/preparation. Partial recording caches are inspectable before
 a split manifest has been completed; they have no assigned split.
 
+### Inspecting FLIR label exclusions
+
+The default comparison shows the original image with orange exclusion rectangles
+on the left and the selected mask on the **filtered working image** on the right.
+Green denotes the accepted mask and its bounding box. The `detector_input` view
+shows the exact working pixels without annotations; excluded pixels have already
+been replaced by the frame median. `raw` deliberately retains all original labels.
+The inspector reports the source/working dimensions, exclusion coordinates,
+excluded pixel count and accepted-mask overlap with excluded regions (expected
+zero). A bounding box can span an exclusion even when the mask itself has zero
+overlap; the colored mask is the relevant evidence.
+
+Under **Ausschlussrechtecke für diese Aufnahme prüfen / anpassen**, edit the
+normalized `[left, top, right, bottom]` rectangles as JSON. Apply recomputes the
+live preview and resets that recording's temporal background/tracker. Reset
+restores the loaded configuration. Overrides affect only that recording in the
+current server session and are shared by clients connected to that server.
+They are visibly marked as preview settings. Saved NPZ views and the timeline
+continue to describe the original cache, even while an override is active.
+
+For outdoor/tennis recordings, inspect the upper-right and lower-right text in
+particular: local QC thumbnails show that the historical top-left/bottom-right
+rectangles do not cover every label. Precise replacement bounds must be checked
+on full-resolution source images on the training host. There is no automatic text detector.
+After reviewing coverage across recordings, transfer the approved rectangles to
+the preprocessing configuration and prepare a new cache before training. Preview
+edits do not update configuration files or training artifacts.
+
 ## Video and storage behavior
 
 Frame previews load only requested files, verify audited frame fingerprints,

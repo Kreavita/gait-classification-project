@@ -30,7 +30,7 @@ from thermal_gait.utils import load_config, file_hash
 from thermal_gait.data.storage import open_source
 
 WEB = Path(__file__).parent / 'web'
-STAGES = ('raw', 'overlay', 'live_thermal', 'live_silhouette', 'live_context', 'live_background', 'live_difference',
+STAGES = ('raw', 'exclusions', 'detector_input', 'overlay', 'live_thermal', 'live_silhouette', 'live_context', 'live_background', 'live_difference',
           'cached_thermal', 'cached_silhouette', 'cached_context')
 PRESETS = {'fast': (360, 65), 'balanced': (640, 82), 'detail': (960, 92)}
 
@@ -86,6 +86,8 @@ class Explorer:
                 self.assets[key] = a
         self.arrays, self.jpeg = OrderedDict(), OrderedDict()
         self.temporal = OrderedDict()
+        self.preview_regions = {}
+        self.preview_revision = 0
         self.lock = threading.RLock()
         self.media_slots = threading.BoundedSemaphore(4)
         self.transcodes = threading.BoundedSemaphore(2)
@@ -120,7 +122,8 @@ class Explorer:
                 'cached_indices': p.get('frame_indices', []) if p else [],
                 'mask_indices': p.get('mask_valid_indices', p['frame_indices']) if p else [],
                 'quality_flags': r.get('quality_flags', []), 'exclusion': self.rejected.get(key),
-                'preprocessing': self.pre, 'version': self.version,
+                'preprocessing': self.live_config(key), 'version': self.version,
+                'preview_override': key in self.preview_regions,
                 'eligible_windows_16': {rep: len(representation_starts(p, rep, 16)) if p else None
                                         for rep in ('thermal', 'silhouette', 'context')}}
 
@@ -139,15 +142,51 @@ class Explorer:
         if ref.get('archive'):
             safe_path(self.root, ref['archive'])
 
-    def geometry(self, key, position, image=None):
-        if preprocessing_version(self.pre) != BACKGROUND_VERSION:
-            return foreground_geometry(image if image is not None else self.reader.read(self.rows[key]['frames'][position]), self.pre)
+    def live_config(self, key):
+        return {**self.pre, 'exclude_regions': self.preview_regions.get(key, self.pre.get('exclude_regions', []))}
+
+    def set_exclusions(self, key, regions):
+        if key not in self.rows:
+            raise KeyError(key)
+        if regions is not None:
+            if not isinstance(regions, list) or len(regions) > 32:
+                raise ValueError('Expected at most 32 rectangles')
+            for box in regions:
+                if (not isinstance(box, list) or len(box) != 4 or
+                    any(type(v) not in (int, float) or not np.isfinite(v) or not 0 <= v <= 1 for v in box) or
+                    box[0] >= box[2] or box[1] >= box[3]):
+                    raise ValueError('Each rectangle must be [x0,y0,x1,y1], ordered, between 0 and 1')
+            if sum((b[2]-b[0])*(b[3]-b[1]) for b in regions) >= 1:
+                raise ValueError('Exclusions must leave image area for detection')
         with self.lock:
+            if regions is None:
+                self.preview_regions.pop(key, None)
+            else:
+                self.preview_regions[key] = regions
+            self.preview_revision += 1
+            self.temporal.pop(key, None)
+            self.jpeg.clear()
+        return self.detail(key)
+
+    def draw_exclusions(self, picture, cfg, shade=False):
+        draw = ImageDraw.Draw(picture, 'RGBA')
+        for number, (x0, y0, x1, y1) in enumerate(cfg.get('exclude_regions', []), 1):
+            box = (int(x0*picture.width), int(y0*picture.height),
+                   min(picture.width-1, int(x1*picture.width)-1), min(picture.height-1, int(y1*picture.height)-1))
+            draw.rectangle(box, fill=(255, 163, 55, 65) if shade else None,
+                           outline=(255, 163, 55, 255), width=2)
+            draw.text((box[0]+2, box[1]+2), str(number), fill=(255, 190, 90, 255))
+
+    def geometry(self, key, position, image=None):
+        with self.lock:
+            pre = self.live_config(key)
+            if preprocessing_version(pre) != BACKGROUND_VERSION:
+                return foreground_geometry(image if image is not None else self.reader.read(self.rows[key]['frames'][position]), pre)
             if key not in self.temporal:
                 # Background statistics and one last frame only; no raw sequence cache.
                 while len(self.temporal) >= 2:
                     self.temporal.popitem(last=False)
-                self.temporal[key] = TemporalSequence(self.reader, self.rows[key]['frames'], self.pre)
+                self.temporal[key] = TemporalSequence(self.reader, self.rows[key]['frames'], pre)
             self.temporal.move_to_end(key)
             return self.temporal[key].at(position)
 
@@ -179,7 +218,8 @@ class Explorer:
         r = self.rows[key]
         if not 0 <= position < len(r['frames']):
             raise ValueError('Frame position outside recording')
-        cache_key = (key, position, stage, preset)
+        pre = self.live_config(key)
+        cache_key = (key, position, stage, preset, self.preview_revision)
         with self.lock:
             if cache_key in self.jpeg:
                 self.jpeg.move_to_end(cache_key)
@@ -187,6 +227,8 @@ class Explorer:
         ref = r['frames'][position]
         self.validate_ref(ref)
         note = f"frame {ref['index']}"
+        if key in self.preview_regions:
+            note += ' | SAVED CACHE (original settings)' if stage.startswith('cached_') else ' | PREVIEW SETTINGS ONLY'
         if stage.startswith('cached_'):
             p = self.prepared.get(key)
             if not p:
@@ -203,7 +245,14 @@ class Explorer:
         else:
             with self.lock:
                 picture = self.reader.read(ref)
-            if stage in {'live_background', 'live_difference'}:
+            if stage == 'exclusions':
+                self.draw_exclusions(picture, pre, shade=True)
+                note += ' | orange: excluded regions on source'
+            elif stage == 'detector_input':
+                g = self.geometry(key, position, picture)
+                picture = Image.fromarray(g['gray']).convert('RGB')
+                note += ' | exact working image; labels replaced inside exclusions'
+            elif stage in {'live_background', 'live_difference'}:
                 geometry = self.geometry(key, position, picture)
                 field = 'background_image' if stage == 'live_background' else 'difference'
                 if field not in geometry:
@@ -215,7 +264,7 @@ class Explorer:
                 note += ' | background-v4' + (' difference x4' if field == 'difference' else ' offline temporal median')
             elif stage.startswith('live_'):
                 geometry = self.geometry(key, position, picture) if preprocessing_version(self.pre) == BACKGROUND_VERSION else None
-                result, reason = preprocess_frame(picture, self.pre, geometry)
+                result, reason = preprocess_frame(picture, pre, geometry)
                 if result is None:
                     picture = Image.new('RGB', (640, 360), '#202631')
                     note += ' | ' + str(reason)
@@ -225,18 +274,22 @@ class Explorer:
             elif stage == 'overlay':
                 try:
                     geometry = self.geometry(key, position, picture)
+                    # Render on the actual detector input, not the unfiltered original.
+                    picture = Image.fromarray(geometry['gray']).convert('RGB')
                     ys, xs = np.where(geometry['mask'])
                     if len(xs):
                         # Display the selected mask itself, in addition to its bounding box.
                         mask = Image.fromarray((geometry['mask']*255).astype(np.uint8)).resize(picture.size, Image.Resampling.NEAREST)
                         tinted = Image.blend(picture, Image.new('RGB', picture.size, '#45f0bb'), .35)
                         picture = Image.composite(tinted, picture, mask)
-                        sx, sy = geometry['scale']
+                        sx, sy = 1, 1
                         box = (xs.min()*sx, ys.min()*sy, (xs.max()+1)*sx, (ys.max()+1)*sy)
                         ImageDraw.Draw(picture).rectangle(box, outline='#45f0bb', width=max(2, picture.width//250))
                         note += ' | recomputed detection (not ground truth)'
                     else:
                         note += ' | NO DETECTION'
+                    self.draw_exclusions(picture, pre)
+                    note += ' | orange: excluded; green: accepted mask'
                 except ValueError as exc:
                     note += ' | ' + str(exc)
         width, quality = PRESETS[preset]
@@ -264,12 +317,18 @@ class Explorer:
             image = self.reader.read(ref)
         cached = self.prepared.get(key)
         result = {'frame_index': ref['index'], 'cached': bool(cached and ref['index'] in cached['frame_indices']),
+                  'source_size': list(image.size),
+                  'exclude_regions': self.live_config(key).get('exclude_regions', []),
+                  'preview_override': key in self.preview_regions,
                   'cached_mask_valid': bool(cached and ref['index'] in cached.get('mask_valid_indices', cached['frame_indices'])),
                   'box_source': 'recomputed heuristic, not stored annotation / not ground truth'}
         try:
             g = self.geometry(key, position, image)
             ys, xs = np.where(g['mask'])
             result.update(detection=bool(len(xs)), reason=g.get('quality_flag', 'legacy foreground'),
+                          detector_size=[int(g['gray'].shape[1]), int(g['gray'].shape[0])],
+                          excluded_pixels=int((~g['allowed']).sum()),
+                          mask_pixels_in_excluded_regions=int((g['mask'] & ~g['allowed']).sum()),
                           image_contrast=int(np.ptp(g['gray'][g['allowed']])),
                           mask_area_fraction=float(g['mask'].mean()))
             if 'candidate_count' in g:
@@ -310,6 +369,23 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        route = urlsplit(self.path).path.strip('/').split('/')
+        if len(route) != 3 or route[:2] != ['api', 'exclusions']:
+            return self.send({'error': 'Not found'}, status=404)
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 8192:
+                raise ValueError('Invalid request size')
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict) or 'regions' not in payload:
+                raise ValueError('Expected a regions field; null resets the preview')
+            return self.send(self.server.app.set_exclusions(route[2], payload['regions']))
+        except KeyError:
+            return self.send({'error': 'Unknown recording'}, status=404)
+        except (ValueError, TypeError):
+            return self.send({'error': 'Invalid exclusions: use ordered [x0,y0,x1,y1] rectangles between 0 and 1'}, status=400)
+
     def log_message(self, *args):
         pass  # Avoid logging original names and per-frame requests.
 
