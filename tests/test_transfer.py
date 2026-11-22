@@ -20,7 +20,7 @@ def test_official_transfer_gradients_freezing_and_checkpoint_completeness(name, 
     pytest.importorskip("transformers")
     cfg = load_config(config)
     # Random tensors validate mechanics only; never presented as pretrained results.
-    model = build_model(cfg["model"], 2, 2, load_pretrained=False)
+    model = build_model(cfg["model"], 3, 2, load_pretrained=False)
     model.train()
     x = torch.rand(4, 2, 1, 64, 44)
     loss, _ = model_loss(model(x), torch.tensor([0, 0, 1, 1]), cfg["training"])
@@ -31,9 +31,16 @@ def test_official_transfer_gradients_freezing_and_checkpoint_completeness(name, 
         assert not module.training
         assert all(p.grad is None for p in module.parameters())
     model.eval()
+    bn_state = {k: v.clone() for k, v in model.named_buffers() if 'running_' in k or 'num_batches_tracked' in k}
     with torch.no_grad():
         first, second = model(x)["embedding"], model(x)["embedding"]
+        single = model(x[:1])
     assert torch.equal(first, second) and first.shape[0] == 4
+    assert single['logits'].shape[:2] == (1, 3)
+    assert torch.isfinite(single['logits']).all()
+    assert all(torch.equal(dict(model.named_buffers())[k], value) for k, value in bn_state.items())
+    if name == 'biggergait':
+        assert all(not head.BNNecks._forward_hooks for head in model.network.Gait_Net.real_gait)
     state = model.network.state_dict()
     if name == "foundationgait":
         state = {k: v for k, v in state.items() if k.startswith("teacher_backbone.")}

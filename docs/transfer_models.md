@@ -30,6 +30,18 @@ P×K liefert gerade Batchgrößen, wie es die offizielle Crop-Funktion verlangt.
 
 ## E08: BiggerGait Group 2B/6G
 
+For condition classification, the adapter also exposes the official BN-neck
+classifiers during evaluation. Upstream computes those logits but returns an
+empty `training_feat` dictionary in eval mode, because its interface targets
+Re-ID. Scoped forward hooks capture each head's existing logits and concatenate
+them in the upstream head order. BatchNorm and dropout stay in eval mode; no
+additional classifier or second forward pass is introduced. The hooks are
+removed even if inference fails. Classification smoke checks now require finite
+eval logits for a single clip as well as finite embeddings. This fixes the
+`Unexpected classification logits` failure at the first C08/B08 validation.
+Retry affected experiments in a fresh run directory after updating the code;
+existing source-fingerprint checks still apply to resume.
+
 Verwendet wird die offizielle Group-Konfiguration mit zwei geteilten Gait-Heads,
 sechs Layergruppen und DINOv2-S. Der
 [CCPG-Checkpoint](https://huggingface.co/opengait/OpenGait/commit/77eaf857afc55a17ad560a6401709b57e6789c82)

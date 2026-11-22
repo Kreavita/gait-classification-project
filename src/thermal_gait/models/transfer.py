@@ -213,9 +213,27 @@ class GaitTransferModel(nn.Module):
                 frames.append(F.pad(resized, (dw // 2, dw - dw // 2, dh // 2, dh - dh // 2)))
             frames = torch.stack(frames)
             inputs = (frames.reshape(n, t, 1, 448, 224).expand(-1, -1, 3, -1, -1) - self.mean) / self.std
-        output = self.network(([inputs], labels, None, None, None))
+        # Upstream BiggerGait calculates all BN-neck logits in eval mode but
+        # drops them from its Re-ID return dictionary. Capture those same trained
+        # heads without enabling training-mode batch statistics or dropout.
+        captured, handles = {}, []
+        if self.kind == 'biggergait' and not self.training:
+            for i, head in enumerate(self.network.Gait_Net.real_gait):
+                def capture(module, args, result, index=i):
+                    captured[index] = result[1]
+                handles.append(head.BNNecks.register_forward_hook(capture))
+        try:
+            output = self.network(([inputs], labels, None, None, None))
+        finally:
+            for handle in handles:
+                handle.remove()
         parts = output["inference_feat"]["embeddings"]
         features = output["training_feat"]
+        logits = features.get('softmax', {}).get('logits')
+        if handles:
+            if len(captured) != len(handles):
+                raise RuntimeError('BiggerGait did not execute every classification head')
+            logits = torch.cat([captured[i] for i in range(len(handles))], dim=-1)
         return {"embedding": F.normalize(F.normalize(parts.float(), dim=1).flatten(1), dim=1),
                 "metric_embedding": features.get("triplet", {}).get("embeddings", parts),
-                "logits": features.get("softmax", {}).get("logits")}
+                "logits": logits}

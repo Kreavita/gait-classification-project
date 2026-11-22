@@ -374,7 +374,14 @@ def run(cfg, resume=False, smoke=False):
                 if smoke:
                     model.eval()
                     with torch.no_grad():
-                        check = model(x)["embedding"]
+                        output = model(x[:1] if classification else x)
+                        check = output['embedding']
+                    if classification:
+                        logits = output.get('logits')
+                        if logits is None or logits.ndim not in (2, 3) or logits.shape[:2] != (1, classes):
+                            raise ValueError('Classification smoke requires eval logits for a single clip')
+                        if not torch.isfinite(logits).all():
+                            raise FloatingPointError('Non-finite smoke classification logits')
                     if not torch.isfinite(check).all():
                         raise FloatingPointError("Non-finite smoke embeddings")
                     break

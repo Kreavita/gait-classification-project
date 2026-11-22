@@ -31,7 +31,7 @@ def main():
         source = json.loads((folder / "source_snapshot.json").read_text())
         group_id = object_hash({"settings": settings, "manifest": status["manifest_sha256"],
                                 "source": source["sha256"], "pretraining": provenance})[:16]
-        if metrics.get('task') in {'condition_classification', 'bag_classification'}:
+        if metrics.get('task') in {'condition_classification', 'bag_classification', 'pace_classification'}:
             values = metrics['overall']
             record = {'experiment': cfg['id'], 'task': metrics['task'], 'seed': cfg['seed'],
                       'group_id': group_id, 'manifest_sha256': status['manifest_sha256'],

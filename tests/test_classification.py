@@ -244,3 +244,17 @@ def test_mask_eligibility_does_not_reduce_thermal_cohort(condition_config):
     assert sum(map(len, silhouette.values())) == 23
     assert {r['person_id']: r['split'] for rows in thermal.values() for r in rows} == {
         r['person_id']: r['split'] for rows in silhouette.values() for r in rows}
+
+
+def test_smoke_rejects_classifier_missing_eval_logits(condition_config, monkeypatch):
+    class ReIDOnlyEval(TinyClassifier):
+        def forward(self, x):
+            output = super().forward(x)
+            if not self.training:
+                output['logits'] = None
+            return output
+    monkeypatch.setattr(runner, 'build_model', lambda cfg, classes, *a, **k: ReIDOnlyEval(classes))
+    path = runner.run(condition_config, smoke=True)
+    status = json.loads((path / 'status.json').read_text())
+    assert status['status'] == 'failed'
+    assert 'eval logits' in status['reason']

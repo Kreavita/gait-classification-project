@@ -12,6 +12,10 @@ TARGETS = {'condition_classification': LABELS, 'bag_classification': {'normal': 
 CLASS_NAMES = {'condition_classification': LABELS, 'bag_classification': {'no_bag': 0, 'bag': 1}}
 
 
+TARGETS['pace_classification'] = {'normal': 0, 'fast': 1}
+CLASS_NAMES['pace_classification'] = TARGETS['pace_classification']
+
+
 def is_classification(cfg):
     return cfg.get('task', 'reid') in TARGETS
 
@@ -70,7 +74,8 @@ def predict_probabilities(model, dataset, cfg, device, bf16):
         with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=bf16):
             logits = model(batch['frames'].to(device))['logits']
         if logits is None or logits.ndim not in (2, 3) or logits.shape[1] != classes:
-            raise ValueError('Unexpected classification logits')
+            shape = None if logits is None else tuple(logits.shape)
+            raise ValueError(f'Unexpected classification logits: got {shape}; expected [batch, {classes}] or [batch, {classes}, parts] in eval mode')
         probabilities = (logits.float() * cfg['training'].get('logit_scale', 1)).softmax(1)
         if probabilities.ndim == 3:
             probabilities = probabilities.mean(2)

@@ -28,7 +28,8 @@ def classify(measurements_path, manifest_path, out, task, feature):
             raise ValueError('Measurement provenance differs from prepared cohort')
         if row.get(feature) is None or not np.isfinite(row[feature]):
             raise ValueError('Missing/nonfinite measurement; do not silently reduce the cohort')
-    selected = [r for r in rows if task != 'bag_classification' or r['condition'] in {'normal', 'bag'}]
+    conditions = ['normal', 'bag'] if task == 'bag_classification' else list(TARGETS[task])
+    selected = [r for r in rows if r['condition'] in conditions]
     subsets = {split: [r for r in selected if r['split'] == split] for split in ('train', 'val', 'test')}
     for split, subset in subsets.items():
         if {TARGETS[task][r['condition']] for r in subset} != set(CLASS_NAMES[task].values()):
@@ -49,7 +50,7 @@ def classify(measurements_path, manifest_path, out, task, feature):
         'measurements_sha256': file_hash(measurements_path), 'manifest_sha256': file_hash(manifest_path),
         'mean': mean.tolist(), 'scale': scale.tolist(), 'centroids': centers.tolist(),
         'probabilities_calibrated': False, 'units': 'pixels/frame' if feature == 'image_px_per_frame' else 'projected body heights/frame',
-        'included_conditions': ['normal', 'bag'] if task == 'bag_classification' else ['normal', 'bag', 'fast']})
+        'included_conditions': conditions})
     print(out / 'metrics.json')
 
 
