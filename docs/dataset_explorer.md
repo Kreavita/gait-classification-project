@@ -5,11 +5,28 @@ The existing video tool now has a read-only Python web backend:
 ```bash
 source .venv/bin/activate
 set -a; source .env; set +a
-python scripts/render_review_videos.py --serve --port 8765
+python tools/dataset_explorer/serve.py --port 8765
 ```
 
-It uses `DATA_ROOT`, `MANIFEST_ROOT/inventory.json`, the adjacent `audit.json`
-and optional `CACHE_ROOT`. Explicit overrides are available: `--data-root`,
+The original `scripts/render_review_videos.py --serve` entry point also works.
+
+The gallery uses `DATA_ROOT`, `MANIFEST_ROOT/inventory.json`, the adjacent `audit.json`
+and optional `CACHE_ROOT`. The full-chain and indoor training scripts default to
+`$WORK_ROOT/manifests_full_v2` when `MANIFEST_ROOT` is unset. The original chain
+uses `$WORK_ROOT/manifests`, and the full-chain audit-only command writes to
+`$WORK_ROOT/audit_labels_v1`. With `MANIFEST_ROOT` unset, the gallery checks these
+three locations. If several exist, use `--inventory` to select the intended one.
+
+For the indoor study, select the filtered inventory and its matching cache together.
+Run this after loading the environment as above:
+
+```bash
+indoor="${INDOOR_ROOT:-$WORK_ROOT/indoor_cv_v1}"
+python tools/dataset_explorer/serve.py --port 8765 \
+  --inventory "$indoor/indoor_inventory.json" --cache-root "$indoor/background_v4/cache"
+```
+
+Explicit overrides are available: `--data-root`,
 `--inventory`, `--audit`, `--cache-root`, `--data-config`, `--host`, `--port`.
 No additional Python packages or frontend build step are needed in the project
 venv. FFmpeg on PATH is needed only for transcoded original-video previews.

@@ -13,9 +13,37 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from thermal_gait.explorer.server import Explorer, Server, byte_range, safe_path
+from tools.dataset_explorer.serve import Explorer, Server, byte_range, inventory_path, safe_path
 from thermal_gait.data.audit import FrameReader
 from thermal_gait.utils import file_hash
+
+
+def test_inventory_resolution_preserves_explicit_paths(tmp_path):
+    full = tmp_path / 'manifests_full_v2/inventory.json'
+    legacy = tmp_path / 'manifests/inventory.json'
+    with pytest.raises(ValueError, match='No inventory found') as missing:
+        inventory_path(None, tmp_path, None)
+    assert str(full) in str(missing.value)
+    full.parent.mkdir()
+    full.touch()
+    assert inventory_path(None, tmp_path, None) == full
+    assert inventory_path(None, tmp_path, str(legacy.parent)) == legacy
+    assert inventory_path(legacy, tmp_path, str(full.parent)) == legacy
+    legacy.parent.mkdir()
+    legacy.touch()
+    with pytest.raises(ValueError, match='Multiple inventories'):
+        inventory_path(None, tmp_path, None)
+
+
+def test_inventory_startup_errors_identify_file_and_cause(tmp_path):
+    inventory = tmp_path / 'inventory.json'
+    for contents, reason in [(None, 'missing'), ('', 'Invalid inventory JSON'),
+                             ('{}', 'recordings list'), ('{"recordings":[]}', 'zero recordings')]:
+        if contents is not None:
+            inventory.write_text(contents)
+        with pytest.raises(ValueError, match=reason) as problem:
+            Explorer(tmp_path, inventory)
+        assert str(inventory) in str(problem.value)
 
 
 @pytest.fixture

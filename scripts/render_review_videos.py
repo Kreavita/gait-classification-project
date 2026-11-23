@@ -121,8 +121,8 @@ def render(data_root, audit_path, out, selection=None):
 
 def main():
     if '--serve' in sys.argv[1:]:
-        import _bootstrap  # noqa: F401
-        from thermal_gait.explorer.server import main as serve
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from tools.dataset_explorer.serve import main as serve
         serve([arg for arg in sys.argv[1:] if arg != '--serve'])
         return
     parser = argparse.ArgumentParser(description=__doc__)

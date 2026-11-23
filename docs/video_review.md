@@ -1,7 +1,7 @@
 # Review original videos on the training host
 
 For a gallery with on-demand frame/video playback, person profiles and filter
-inspection, use `python scripts/render_review_videos.py --serve`. See
+inspection, use `python tools/dataset_explorer/serve.py`. See
 [dataset_explorer.md](dataset_explorer.md). The batch workflow below is retained.
 
 The release README (pages 5–8) describes `original_data` as the original thermal

@@ -29,10 +29,7 @@ test = ["pytest==8.3.5"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-"thermal_gait.explorer" = ["web/*.html", "web/*.css", "web/*.js"]
-
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 markers = ["integration: optional external implementation tests"]

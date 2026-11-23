@@ -116,7 +116,7 @@ models, activate the existing environment and load the same settings:
 source .venv/bin/activate
 set -a; source .env; set +a
 python scripts/prepare_data.py --config configs/data_conditions.yaml
-python scripts/render_review_videos.py --serve --port 8765
+python tools/dataset_explorer/serve.py --port 8765
 ```
 
 This assumes the existing audited inventory is present at

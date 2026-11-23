@@ -11,7 +11,7 @@ from thermal_gait.data.prepare import prepare, preprocess_frame, representation_
 from thermal_gait.data.temporal import TemporalSequence, VERSION
 from thermal_gait.data.dataset import ClipDataset
 from thermal_gait.evaluation.speed import measure_clip
-from thermal_gait.explorer.server import Explorer
+from tools.dataset_explorer.serve import Explorer
 from thermal_gait.utils import file_hash, load_config
 
 CFG = {'mode': 'background_v4', 'work_width': 160, 'thermal_size': [80, 160],

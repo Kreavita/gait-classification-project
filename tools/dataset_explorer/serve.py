@@ -49,13 +49,38 @@ def read_json(path, default=None):
     return json.loads(path.read_text()) if path and path.exists() else default
 
 
+def inventory_path(override, work_root, manifest_root):
+    if override is not None:
+        return override.expanduser().resolve()
+    if manifest_root:
+        return (Path(manifest_root).expanduser() / 'inventory.json').resolve()
+    candidates = [work_root.expanduser().resolve() / name / 'inventory.json'
+                  for name in ('manifests_full_v2', 'manifests', 'audit_labels_v1')]
+    existing = [path for path in candidates if path.is_file()]
+    if len(existing) == 1:
+        return existing[0]
+    if existing:
+        raise ValueError('Multiple inventories found. Select the run with --inventory PATH: '
+                         + ', '.join(map(str, existing)))
+    raise ValueError('No inventory found. Checked ' + ', '.join(map(str, candidates))
+                     + '. Load the project .env or pass --inventory PATH to the audited recording inventory.')
+
+
 class Explorer:
     def __init__(self, data_root, inventory, audit=None, cache_root=None, preprocessing=None):
         self.root = Path(data_root).resolve()
         self.cache_root = Path(cache_root).resolve() if cache_root else None
-        self.inventory = read_json(Path(inventory))
-        if not self.inventory or not self.inventory.get('recordings'):
-            raise ValueError('A nonempty inventory.json is required')
+        inventory = Path(inventory)
+        if not inventory.is_file():
+            raise ValueError(f'Inventory file missing: {inventory}. Check MANIFEST_ROOT or pass --inventory PATH.')
+        try:
+            self.inventory = read_json(inventory)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'Invalid inventory JSON at {inventory}: {exc.msg}') from exc
+        if not isinstance(self.inventory, dict) or not isinstance(self.inventory.get('recordings'), list):
+            raise ValueError(f'{inventory} must contain a recordings list from the dataset audit.')
+        if not self.inventory['recordings']:
+            raise ValueError(f'Inventory contains zero recordings: {inventory}. Check the audited data root and its audit.json.')
         self.rows = {r['sequence_id']: r for r in self.inventory['recordings']}
         self.audit = read_json(Path(audit) if audit else Path(inventory).with_name('audit.json'), {})
         self.pre = preprocessing or {'mode': 'retain_v3', 'work_width': 360}
@@ -528,7 +553,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     work = Path(os.environ.get('WORK_ROOT', Path.home() / 'gait-work'))
     parser.add_argument('--data-root', type=Path, default=Path(os.environ.get('DATA_ROOT', Path.home() / 'gait-zips')))
-    parser.add_argument('--inventory', type=Path, default=Path(os.environ.get('MANIFEST_ROOT', work / 'manifests')) / 'inventory.json')
+    parser.add_argument('--inventory', type=Path, help='Audited recording inventory (overrides MANIFEST_ROOT)')
     parser.add_argument('--audit', type=Path)
     parser.add_argument('--cache-root', type=Path, default=Path(os.environ['CACHE_ROOT']) if os.environ.get('CACHE_ROOT') else None)
     parser.add_argument('--data-config', default='configs/data_full.yaml')
@@ -536,9 +561,14 @@ def main(argv=None):
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args(argv)
     pre = load_config(args.data_config)['preprocessing']
-    app = Explorer(args.data_root.expanduser(), args.inventory.expanduser(), args.audit,
-                   args.cache_root.expanduser() if args.cache_root else None, pre)
+    try:
+        inventory = inventory_path(args.inventory, work, os.environ.get('MANIFEST_ROOT'))
+        app = Explorer(args.data_root.expanduser(), inventory, args.audit,
+                       args.cache_root.expanduser() if args.cache_root else None, pre)
+    except ValueError as error:
+        parser.exit(2, f'Dataset explorer: {error}\n')
     server = Server((args.host, args.port), app)
+    print(f'Inventory: {inventory} ({len(app.rows)} recordings)', flush=True)
     print(f'Dataset explorer: http://{args.host}:{server.server_port} — read-only; stop with Ctrl-C', flush=True)
     try:
         server.serve_forever()
@@ -547,3 +577,7 @@ def main(argv=None):
     finally:
         server.server_close()
         app.reader.close()
+
+
+if __name__ == '__main__':
+    main()
