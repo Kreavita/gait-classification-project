@@ -41,6 +41,15 @@ def test_official_transfer_gradients_freezing_and_checkpoint_completeness(name, 
     assert all(torch.equal(dict(model.named_buffers())[k], value) for k, value in bn_state.items())
     if name == 'biggergait':
         assert all(not head.BNNecks._forward_hooks for head in model.network.Gait_Net.real_gait)
+        # Request the upstream return dictionary with all child layers still in eval mode.
+        model.training = model.network.training = True
+        try:
+            with torch.no_grad():
+                reference = model(x[:1])['logits']
+        finally:
+            model.training = model.network.training = False
+        assert reference.shape == (1, 3, 192)  # Six feature groups with 32 body parts each.
+        torch.testing.assert_close(single['logits'], reference)
     state = model.network.state_dict()
     if name == "foundationgait":
         state = {k: v for k, v in state.items() if k.startswith("teacher_backbone.")}

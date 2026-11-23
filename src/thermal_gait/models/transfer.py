@@ -216,11 +216,12 @@ class GaitTransferModel(nn.Module):
         # Upstream BiggerGait calculates all BN-neck logits in eval mode but
         # drops them from its Re-ID return dictionary. Capture those same trained
         # heads without enabling training-mode batch statistics or dropout.
-        captured, handles = {}, []
+        captured, handles = [], []
         if self.kind == 'biggergait' and not self.training:
-            for i, head in enumerate(self.network.Gait_Net.real_gait):
-                def capture(module, args, result, index=i):
-                    captured[index] = result[1]
+            # Shared heads run once per feature group. Preserve the upstream call order.
+            def capture(module, args, result):
+                captured.append(result[1])
+            for head in self.network.Gait_Net.real_gait:
                 handles.append(head.BNNecks.register_forward_hook(capture))
         try:
             output = self.network(([inputs], labels, None, None, None))
@@ -231,9 +232,9 @@ class GaitTransferModel(nn.Module):
         features = output["training_feat"]
         logits = features.get('softmax', {}).get('logits')
         if handles:
-            if len(captured) != len(handles):
-                raise RuntimeError('BiggerGait did not execute every classification head')
-            logits = torch.cat([captured[i] for i in range(len(handles))], dim=-1)
+            if len(captured) != self.network.Gait_Net.num_FPN:
+                raise RuntimeError('BiggerGait did not return logits for every feature group')
+            logits = torch.cat(captured, dim=-1)
         return {"embedding": F.normalize(F.normalize(parts.float(), dim=1).flatten(1), dim=1),
                 "metric_embedding": features.get("triplet", {}).get("embeddings", parts),
                 "logits": logits}
