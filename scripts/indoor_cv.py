@@ -99,7 +99,13 @@ def speed_predictions(rows, task, measurements):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--smoke-only', action='store_true')
+    parser.add_argument('--add-outdoor', action='store_true',
+                        help='Add outdoor training data to the saved indoor v4 temporal-model folds')
     args = parser.parse_args()
+    if args.add_outdoor:
+        from outdoor_training import paired_evaluation
+        paired_evaluation(Path(os.environ['INDOOR_ROOT']), args.smoke_only)
+        return
     inventory_path = Path(os.environ['MANIFEST_ROOT']) / 'inventory.json'
     inventory = json.loads(inventory_path.read_text())
     raw = {r['sequence_id']: r for r in inventory['recordings'] if r['environment']=='indoor' and r['representation']=='gray'}

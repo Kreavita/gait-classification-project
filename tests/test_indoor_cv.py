@@ -40,3 +40,16 @@ def test_area_and_speed_before_cropping(tmp_path):
     assert result['mask']['relative_mad'] == 0
     assert np.isclose(result['body_heights_per_frame'], 1/40)
     assert variation([.1,.5], [1,3])['median_absolute_step'] is None
+
+
+def test_augmented_fold_keeps_held_out_people_out_of_outdoor_training():
+    from outdoor_training import augmented_rows
+    rows = [dict(person_id=str(i), sequence_id=str(i), condition='fast', environment='indoor',
+                 split=('train', 'val', 'test')[i//2], source_recording_id=str(i),
+                 frame_indices=[1], visual_signal_indices=[1], content_fingerprint=str(i),
+                 cache_sha256=str(i)) for i in range(6)]
+    outdoor = [dict(rows[0], person_id=str(i), sequence_id=f'o{i}', source_recording_id=f'o{i}',
+                    content_fingerprint=f'o{i}', environment='outdoor') for i in range(7)]
+    result = augmented_rows(rows, [*rows, *outdoor])
+    assert result[:6] == rows
+    assert [(r['person_id'], r['split']) for r in result[6:]] == [('0','train'), ('1','train'), ('6','train')]
