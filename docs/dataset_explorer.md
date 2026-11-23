@@ -26,6 +26,10 @@ python tools/dataset_explorer/serve.py --port 8765 \
   --inventory "$indoor/indoor_inventory.json" --cache-root "$indoor/background_v4/cache"
 ```
 
+For the earlier detector, change `background_v4` to `retain_v3`. If only the
+scores and model comparisons are needed, the [experiment explorer](../tools/experiment_explorer/index.html)
+opens directly with its embedded results.
+
 Explicit overrides are available: `--data-root`,
 `--inventory`, `--audit`, `--cache-root`, `--data-config`, `--host`, `--port`.
 No additional Python packages or frontend build step are needed in the project

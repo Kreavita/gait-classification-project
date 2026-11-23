@@ -1,0 +1,183 @@
+[
+  {
+    "id": "C00",
+    "name": "Mean silhouette",
+    "family": "Three image controls",
+    "architecture": "Average the 16 cropped binary masks pixel by pixel. An ankle pixel occupied in four frames has value 0.25, while a torso pixel occupied throughout has value 1. The feature retains average outline and stance width. Shuffling the frames leaves it identical. It tests how much shape alone can distinguish a bag walk or a fast walk.",
+    "references": [],
+    "flow": "16 aligned masks → pixel occupancy → class centroid",
+    "finding": "The averaged outline scored 34.5% macro-F1 in the mixed pilot. Frame order can be reversed without changing this descriptor.",
+    "fit": "Fit one mean descriptor per condition using only the training walks. Prediction compares each test descriptor with those class means."
+  },
+  {
+    "id": "C15",
+    "name": "Static thermal",
+    "family": "Three image controls",
+    "architecture": "Use the first frame of the earliest eligible 16-frame thermal clip, with exactly one clip per recording. The resulting image includes the walker, carried objects and the surrounding scene. A visible bag, a particular pose or the room can influence its distance to a class mean. This control measures what one snapshot can predict when the classifier has no observation of displacement or cadence.",
+    "references": [],
+    "flow": "First eligible thermal frame → pooled image → class centroid",
+    "finding": "A single snapshot scored 39.0% macro-F1. A result at this level can be achieved using pose, bag appearance and scene layout alone.",
+    "fit": "Fit one mean descriptor per condition using only the training walks. Prediction compares each test descriptor with those class means."
+  },
+  {
+    "id": "C16",
+    "name": "Background",
+    "family": "Three image controls",
+    "architecture": "Start with the full thermal scene. At each detected foreground pixel, insert the estimated brightness of that location in the recording’s background, adjusted for the current frame. Then average the 16 edited frames in each mask-valid clip. For example, pixels behind a detected torso in front of a wall receive the estimated wall intensity. A missed bag or limb can remain in the image. Successful classification can therefore reflect a setting associated with a condition, residual foreground, or both.",
+    "references": [],
+    "flow": "16 scenes with detected pixels replaced → mean image → class centroid",
+    "finding": "Background scored 27.9% macro-F1. A missed limb or bag can survive the replacement, so the score does not isolate setting alone.",
+    "fit": "Fit one mean descriptor per condition using only the training walks. Prediction compares each test descriptor with those class means."
+  },
+  {
+    "id": "C02",
+    "name": "GaitPart",
+    "family": "Silhouette models",
+    "architecture": "GaitPart learns part-specific motion features from binary silhouette sequences. Its convolutional encoder extracts spatial features, horizontal pooling divides them into body regions, and temporal aggregation describes movement within each region. A linear condition classifier takes the resulting 2,048-dimensional feature vector. The indoor experiment trains the network from scratch. A lower-body strip can capture the changing separation of the legs while a torso strip retains the outline of a carried object. Cropping each silhouette around the person removes most translation across the image. The model must infer pace from changes in body shape over time. This makes it a useful counterpart to the centroid-speed baseline.",
+    "references": [
+      "gaitpart"
+    ],
+    "flow": "16 masks → part-specific motion → 2,048 features → linear classifier",
+    "finding": "GaitPart recognised six of eight pilot bag walks. In the indoor three-class comparison its pooled macro-F1 rose from 31.5% with v3 masks to 65.7% with v4 masks.",
+    "fit": "Mixed pilot used Adam with a learning rate of 0.0001, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C09",
+    "name": "FoundationGait",
+    "family": "Silhouette models",
+    "architecture": "FoundationGait uses the OpenGait 0.03B model with a pretrained teacher backbone, pseudo-3D convolutions and 31 horizontal pooling parts. We freeze the transferred teacher, including its batch-normalisation statistics, and train the downstream projection and classification heads for the walking conditions. The adapter loads the published teacher weights into the official OpenGait network and uses one whole-body crop. Its part-specific classifier can reuse gait features learned before seeing EJUST labels. The comparison with GaitPart tests two practical training choices, although backbone and pretraining change together.",
+    "references": [
+      "foundation",
+      "opengait"
+    ],
+    "flow": "16 masks → frozen gait teacher → 31 regional classifiers",
+    "finding": "FoundationGait led both indoor tasks under v4. It recognised 17 of 20 bag walks, but its three-class score varied substantially with the held-out people.",
+    "fit": "Mixed pilot used SGD with a learning rate of 0.001, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C01",
+    "name": "GaitBase",
+    "family": "Silhouette models",
+    "architecture": "A ResNet9 encodes each silhouette separately. For each feature channel and location, temporal max pooling keeps the strongest response seen in the clip. The network pools the result into 16 horizontal body regions and learns three condition scores per region. Averaging part probabilities gives a clip prediction. This tests which poses and shapes appear during a walk, with no explicit representation of their order.",
+    "references": [
+      "opengait"
+    ],
+    "flow": "64 × 44 masks → ResNet9 → temporal maximum → 16 regional heads",
+    "finding": "The pilot test score was 32.7% macro-F1. The network preserves strong poses within a clip even when it loses their order.",
+    "fit": "Mixed pilot used SGD with a learning rate of 0.01, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C03",
+    "name": "DeepGaitV2-P3D",
+    "family": "Silhouette models",
+    "architecture": "Pseudo-3D residual blocks apply spatial and temporal convolutions to neighbouring silhouettes. They can encode a change such as two legs moving apart before pooling across time and into 16 body regions. Each region votes for the condition through its trained classifier. This tests whether local motion features add information beyond the poses that GaitBase pools.",
+    "references": [
+      "deepgait"
+    ],
+    "flow": "Mask sequence → spatial and temporal convolutions → 16 regional heads",
+    "finding": "DeepGaitV2 reached 44.4% pilot macro-F1. The comparison with GaitBase changes the backbone as well as temporal processing.",
+    "fit": "Mixed pilot used SGD with a learning rate of 0.01, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C06",
+    "name": "GaitGL",
+    "family": "Silhouette models",
+    "architecture": "Parallel convolutions see the whole silhouette and horizontal strips of it. The global path can respond to the outline of a carried object while a local path can respond to a change in the legs. Temporal and horizontal pooling combine these features, and region-specific heads score the three conditions.",
+    "references": [
+      "opengait"
+    ],
+    "flow": "Mask sequence → global and strip convolutions → pooled regional scores",
+    "finding": "GaitGL reached 43.8% pilot macro-F1. Mask quality affects both branches because each sees the same segmented person.",
+    "fit": "Mixed pilot used Adam with a learning rate of 0.0001, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C04",
+    "name": "ResNet18 + GRU",
+    "family": "Full-scene temporal models",
+    "architecture": "Two recurrent layers process the frames in order. Reset and update gates control which earlier observations contribute to the hidden state at each frame. The model can accumulate evidence across changing poses, provided those poses remain distinguishable in the pooled ResNet features.",
+    "references": [],
+    "flow": "16 thermal frames → frozen ResNet18 → two GRU layers → mean state",
+    "finding": "The GRU scored 28.9% pilot macro-F1. Its recurrent head receives one pooled feature vector per frame, which limits access to small spatial details.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 0.0003, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C12",
+    "name": "ResNet18 + xLSTM",
+    "family": "Full-scene temporal models",
+    "architecture": "Two matrix-memory LSTM blocks associate earlier inputs with learned keys and retrieve those associations as subsequent frames arrive. The gates determine what enters and persists in memory. This tests a recurrent representation of the walk with a larger memory structure than the GRU.",
+    "references": [
+      "xlstm"
+    ],
+    "flow": "16 thermal frames → frozen ResNet18 → two mLSTM blocks → mean state",
+    "finding": "The pilot xLSTM labelled 15 of 25 walks fast. Indoors its three-class macro-F1 was 38.9%. The comparison with C13 holds the image encoder fixed.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 0.0003, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C13",
+    "name": "ResNet18 + Transformer",
+    "family": "Full-scene temporal models",
+    "architecture": "Sinusoidal positions encode frame order. Two four-head self-attention layers allow each frame to draw on any of the other fifteen. For example, the network could relate similar poses at two different positions in the scene. Both C12 and C13 depend on the frozen encoder preserving small features such as a bag edge.",
+    "references": [
+      "attention"
+    ],
+    "flow": "16 thermal frames → frozen ResNet18 → positional encoding → self-attention",
+    "finding": "The pilot Transformer labelled 15 of 25 walks normal. In the indoor three-class test it recognised six of 20 bag walks.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 0.0003, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C07",
+    "name": "Frozen VideoMAE",
+    "family": "Pretrained image and video encoders",
+    "architecture": "A Kinetics-finetuned video Transformer encodes one ordered clip of 16 thermal frames together. The project replaces its original action classifier with a learned projection and three-condition classifier. The video encoder stays frozen. This tests whether features learned from natural action videos already separate the thermal conditions.",
+    "references": [
+      "videomae"
+    ],
+    "flow": "16 thermal frames → frozen VideoMAE → projection → condition scores",
+    "finding": "Frozen VideoMAE reached 46.7% pilot macro-F1. Its pretrained spatiotemporal features provided a stronger result here than either ResNet temporal model.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 0.0003, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C07b",
+    "name": "VideoMAE with last-block tuning",
+    "family": "Pretrained image and video encoders",
+    "architecture": "The input, initial checkpoint and classification head design match C07. Gradients also update the final Transformer block, allowing the last stage of spatiotemporal feature extraction to adapt to the thermal task. The pilot used a lower learning rate and gradient accumulation for this variant. The comparison therefore evaluates the two training recipes.",
+    "references": [],
+    "flow": "16 thermal frames → VideoMAE with final block trainable → condition scores",
+    "finding": "The last-block variant reached 44.9% pilot macro-F1 and took longer than frozen VideoMAE. One split cannot establish a general disadvantage for fine-tuning.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 1e-05, 8 clips per batch and 50 batches per epoch for 30 epochs. Gradients accumulated across 2 batches per update."
+  },
+  {
+    "id": "C08a",
+    "name": "DINOv2",
+    "family": "Pretrained image and video encoders",
+    "architecture": "A frozen DINOv2-S image Transformer encodes each replicated grayscale frame separately. The classifier averages the 16 frame-level class tokens, projects the result and predicts the condition. Frame order has no effect on that mean. This provides a pretrained appearance comparison for VideoMAE’s joint processing of a clip.",
+    "references": [
+      "dino"
+    ],
+    "flow": "Thermal frames → DINOv2-S image tokens → temporal mean → condition scores",
+    "finding": "DINOv2 reached 45.8% pilot macro-F1. Temporal averaging retains recurring appearance and discards the order of poses.",
+    "fit": "Mixed pilot used AdamW with a learning rate of 0.0003, 8 clips per batch and 50 batches per epoch for 30 epochs."
+  },
+  {
+    "id": "C08",
+    "name": "BiggerGait",
+    "family": "Pretrained image and video encoders",
+    "architecture": "The adapter takes the nonzero extent of each cached thermal scene, fits it into a 448 × 224 portrait canvas and replicates intensity across three channels. Features from twelve layers of the frozen DINOv2-S backbone form six groups. A transferred mask branch suppresses background in feature space. Trained gait layers pool those features into 32 body parts per group. The classifier averages part probabilities across all six groups. This tests whether a network pretrained for person recognition on CCPG can use those features to distinguish walking conditions.",
+    "references": [
+      "bigger"
+    ],
+    "flow": "448 × 224 thermal frames → six DINO feature groups → mask branch → gait heads",
+    "finding": "The corrected retry scored 19.4% pilot macro-F1. It classified seven fast walks as normal and three as bag. It also missed every fast walk at its best validation checkpoint.",
+    "fit": "Mixed pilot used SGD with a learning rate of 0.0001, 4 clips per batch and 50 batches per epoch for 30 epochs. Gradients accumulated across 2 batches per update."
+  },
+  {
+    "id": "speed",
+    "name": "Measured walking speed",
+    "family": "Trajectory",
+    "architecture": "For each 16-frame clip, the baseline tracks the silhouette centroid in source-image coordinates. Theil–Sen regression estimates horizontal and vertical displacement per frame. Their vector magnitude divided by median projected body height gives a speed in body heights per frame. The classifier averages up to four clip estimates and predicts the closest training-class mean. The feature captures apparent translation across the camera view. For example, a centroid moving 2 pixels per frame with a projected height of 50 pixels gives 0.04 body heights per frame. Walking toward the camera can produce little image-plane displacement even at a brisk pace. A shifting bag can also move the mask centroid relative to the torso. The measurement supplies an interpretable pace baseline in the absence of calibrated distances and verified extracted-frame timing.",
+    "references": [],
+    "flow": "Tracked centroid → robust displacement slope → body heights/frame → nearest class mean",
+    "finding": "Indoor v4 speed reached 65.7% macro-F1 for normal versus fast and 41.2% after adding bag. A trajectory can distinguish pace without indicating what a walker carries.",
+    "fit": "Within each indoor fold, fit one mean speed per condition using the training recordings. Each test walk is assigned to the condition with the nearest mean speed."
+  }
+]
