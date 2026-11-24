@@ -3,7 +3,7 @@
 The primary question is whether thermal clips distinguish **normal, backpack,
 and fast walking on people unseen during training**. Person re-identification
 is a separate secondary question. The historical E-series runs evaluate re-identification. They must not be relabelled as classification
-results. No real C/B-series results are available yet.
+results. The [experiment explorer](../tools/experiment_explorer/index.html) shows the mixed pilot and indoor classification results.
 
 ## Tasks and confounding
 
