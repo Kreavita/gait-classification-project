@@ -12,9 +12,10 @@ from thermal_gait.utils import load_config, object_hash
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs-root", required=True)
-    p.add_argument("--out", default="docs/results_report.md")
+    p.add_argument("--out", type=Path, help="Markdown destination (defaults to the run directory)")
     args = p.parse_args()
-    root, out = Path(args.runs_root), Path(args.out)
+    root = Path(args.runs_root)
+    out = args.out or root / "results_report.md"
     rows, statuses, groups = [], [], defaultdict(list)
     classification_rows, classification_groups = [], defaultdict(list)
     for status_file in sorted(root.rglob("status.json")):

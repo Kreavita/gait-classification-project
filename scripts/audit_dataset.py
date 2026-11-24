@@ -10,7 +10,7 @@ def main():
     p = argparse.ArgumentParser(description="Audit actual ZIP shards or extracted frame folders")
     p.add_argument("--data-root", required=True)
     p.add_argument("--manifest-dir", default="manifests")
-    p.add_argument("--out", default="docs/dataset_audit.md")
+    p.add_argument("--out", type=Path, help="Markdown destination (defaults to the manifest directory)")
     p.add_argument("--full-hash", action="store_true", help="SHA256 primary files or fallback archives/members (reads all data)")
     p.add_argument("--verify-images", action="store_true", help="Decode every frame, not just 3 per sequence")
     p.add_argument("--metadata", type=Path, help="Reviewed recording mapping JSON")
@@ -23,7 +23,7 @@ def main():
                    recording_metadata=json.loads(args.metadata.read_text()) if args.metadata else None,
                    require_metadata=args.require_metadata, expected_archives=args.expected_archives,
                    label_policy=json.loads(args.label_policy.read_text()) if args.label_policy else None)
-    path = Path(args.out)
+    path = args.out or Path(args.manifest_dir) / "dataset_audit.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(audit_markdown(result))
     print(path)
