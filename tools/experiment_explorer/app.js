@@ -253,10 +253,12 @@ function protocols() {
   content.insertAdjacentHTML(
     "beforeend",
     '<div class="grid">' +
-      panel(
-        "Indoor folds with outdoor training",
-        "Configured for xLSTM and Transformer on both classification tasks. Indoor test and validation subjects remain fixed, while eligible outdoor recordings expand the training pool. Paired results are pending.",
-      ) +
+      '<article class="panel"><h3>Indoor folds with outdoor training</h3><p>Pooled macro-F1 on the same indoor test walks. Both models scored lower when outdoor walks entered training.</p><table><thead><tr><th>Task</th><th>Model</th><th>Indoor only</th><th>Indoor + outdoor</th></tr></thead><tbody>' +
+      study.outdoor.map(r => {
+        const task = r.task === "pace_classification" ? "Pace" : "Three classes";
+        const model = r.model === "C12_resnet_xlstm" ? "ResNet–xLSTM" : "ResNet–Transformer";
+        return `<tr><td>${task}</td><td>${model}</td><td>${(100 * r.indoor).toFixed(1)}%</td><td>${(100 * r.mixed).toFixed(1)}%</td></tr>`;
+      }).join("") + "</tbody></table></article>" +
       panel(
         "Classical speed retrieval · E17",
         "A separate protocol scores identity matching using apparent motion in the image. The archived 45 neural and image-control evaluations contain no measured E17 retrieval score.",

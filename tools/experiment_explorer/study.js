@@ -47,7 +47,7 @@ const study = {
       "id": "C09",
       "name": "FoundationGait",
       "family": "Silhouette models",
-      "architecture": "FoundationGait uses the OpenGait 0.03B model with a pretrained teacher backbone, pseudo-3D convolutions and 31 horizontal pooling parts. We freeze the transferred teacher, including its batch-normalisation statistics, and train the downstream projection and classification heads for the walking conditions. The adapter loads the published teacher weights into the official OpenGait network and uses one whole-body crop. Its part-specific classifier can reuse gait features learned before seeing EJUST labels. The comparison with GaitPart tests two practical training choices, although backbone and pretraining change together.",
+      "architecture": "FoundationGait uses the OpenGait 0.03B model with a pretrained teacher backbone, pseudo-3D convolutions and 31 horizontal pooling parts. The training protocol keeps the transferred teacher and its batch-normalisation statistics fixed while optimising the downstream projection and classification heads for walking-condition prediction. The adapter loads the published teacher weights into the official OpenGait network and uses one whole-body crop. Its part-specific classifier can reuse gait features learned before seeing EJUST labels. The comparison with GaitPart tests two practical training choices, although backbone and pretraining change together.",
       "references": [
         "foundation",
         "opengait"
@@ -1031,6 +1031,32 @@ const study = {
         0.45,
         0.5299145299145299
       ]
+    }
+  ],
+  "outdoor": [
+    {
+      "task": "condition_classification",
+      "model": "C12_resnet_xlstm",
+      "indoor": 0.38869858000292784,
+      "mixed": 0.3746031746031746
+    },
+    {
+      "task": "condition_classification",
+      "model": "C13_resnet_transformer",
+      "indoor": 0.34306362111240163,
+      "mixed": 0.29613596280262944
+    },
+    {
+      "task": "pace_classification",
+      "model": "C12_resnet_xlstm",
+      "indoor": 0.6134366925064599,
+      "mixed": 0.45341614906832295
+    },
+    {
+      "task": "pace_classification",
+      "model": "C13_resnet_transformer",
+      "indoor": 0.5909090909090909,
+      "mixed": 0.47483134405812144
     }
   ],
   "retrieval": [

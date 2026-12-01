@@ -48,6 +48,11 @@ def catalog(data):
         folds.append(dict(id=model.split("_")[0], detector=detector, task=task,
                           **scores(entry["eligible"]), folds=[v["macro_f1"] for _, v in
                           sorted(entry["by_outer_fold"].items())]))
+    outdoor = []
+    for key, result in read(data / "indoor_cv_v1_plus_outdoor/paired_metrics.json").items():
+        task, model = key.split("/")
+        outdoor.append(dict(task=task, model=model, indoor=result["indoor"]["macro_f1"],
+                            mixed=result["plus_outdoor"]["macro_f1"]))
     retrieval = []
     for path in sorted((data / "runs_ce_v2").glob("E*_seed*/full/metrics.json")):
         model, seed = path.parents[1].name.rsplit("_seed", 1)
@@ -72,7 +77,7 @@ def catalog(data):
                        frames=sum(row["frames"] for row in rows),
                        box=median(row["box"]["median"] for row in rows),
                        variation=median(row["mask"]["relative_mad"] for row in rows)))
-    return dict(models=models, pilot=pilot, indoor=folds, retrieval=retrieval, configured=configured, qc=qc)
+    return dict(models=models, pilot=pilot, indoor=folds, outdoor=outdoor, retrieval=retrieval, configured=configured, qc=qc)
 
 
 if __name__ == "__main__":
