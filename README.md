@@ -27,3 +27,4 @@ Start with `bash scripts/run_full_chain.sh --audit-only`. After the audit passes
 - [Inspection tools](docs/dataset_explorer.md)
 - [Classical motion measurement](docs/classical_speed.md)
 - [Aggregate experiment results](tools/experiment_explorer/index.html)
+- [Cross-validation tools](tools/environment_cv/README.md)
