@@ -60,6 +60,23 @@ def preprocess_frame(image, cfg, geometry=None):
             'mask_valid': geometry['mask_valid'],
             'visual_signal': geometry['visual_signal'],
         }, geometry['quality_flag']
+    geometry = foreground_geometry(image, cfg)
+    reason = geometry["quality_flag"]
+    if not geometry["mask_valid"]:
+        return None, reason
+    gray, mask = geometry["gray"], geometry["mask"]
+    x0, y0, x1, y1 = geometry["box"]
+    context = gray.copy()
+    context[mask] = geometry["background"]
+    return {
+        "thermal": letterbox((gray * mask)[y0:y1, x0:x1], cfg.get("thermal_size", [128, 128])),
+        "silhouette": geometry["silhouette"],
+        "context": letterbox(context, cfg.get("thermal_size", [128, 128])),
+    }, reason
+
+
+def foreground_geometry(image, cfg):
+    """Expose the original bright-foreground mask and crop for diagnostics."""
     # JPEG luminance is display intensity, not radiometric temperature.
     image = image.convert("L")
     work_width = cfg.get("work_width", 360)
@@ -81,24 +98,22 @@ def preprocess_frame(image, cfg, geometry=None):
         fraction = area / gray.size
         if cfg.get("min_area", 0.002) <= fraction <= cfg.get("max_area", 0.4) and h > w * 1.1:
             candidates.append((area, i))
+    empty = dict(gray=gray, background=background, mask=np.zeros_like(gray, dtype=bool),
+                 mask_valid=False, box=None, silhouette=None)
     if not candidates:
-        return None, "no_plausible_foreground"
+        return dict(empty, quality_flag="no_plausible_foreground")
     _, component = max(candidates)
-    mask = binary_fill_holes(labels == component).astype(np.uint8)
+    mask = binary_fill_holes(labels == component)
     ys, xs = np.where(mask)
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     edge = y0 == 0 or y1 == work_height or x0 == 0 or x1 == work_width
     if edge and cfg.get("reject_edge", True):
-        return None, "foreground_touches_edge"
-    sil = (mask[y0:y1, x0:x1] * 255).astype(np.uint8)
-    thermal = (gray * mask)[y0:y1, x0:x1]
-    context = gray.copy()
-    context[mask.astype(bool)] = background
-    return {
-        "thermal": letterbox(thermal, cfg.get("thermal_size", [128, 128])),
-        "silhouette": letterbox(sil, cfg.get("silhouette_size", [64, 44]), nearest=True),
-        "context": letterbox(context, cfg.get("thermal_size", [128, 128])),
-    }, "edge_foreground" if edge else None
+        return dict(empty, quality_flag="foreground_touches_edge")
+    silhouette = letterbox((mask[y0:y1, x0:x1] * 255).astype(np.uint8),
+                           cfg.get("silhouette_size", [64, 44]), nearest=True)
+    return dict(gray=gray, background=background, mask=mask, mask_valid=True,
+                box=(x0, y0, x1, y1), silhouette=silhouette,
+                quality_flag="edge_foreground" if edge else None)
 
 
 def retained_geometry(image, cfg):

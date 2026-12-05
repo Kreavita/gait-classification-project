@@ -23,11 +23,15 @@ def ranges(indices):
 
 
 def draw_timelines(series, labels, path):
-    fig, axes = plt.subplots(len(series), 1, figsize=(8.8, 1.28*len(series) + .62),
+    layers = [("temporal", "Temporal", "#007f73"), ("framewise", "Frame-wise", "#4b66a0")]
+    if all("bright" in row for row in series):
+        layers.append(("bright", "Bright foreground", "#b76915"))
+    height = (1.55 if len(layers) == 3 else 1.28)*len(series) + .62
+    fig, axes = plt.subplots(len(series), 1, figsize=(8.8, height),
                              squeeze=False, layout="constrained")
     for ax, data in zip(axes[:, 0], series):
         indices = data["indices"]
-        for y, key, colour in ((2, "framewise", "#4b66a0"), (1, "temporal", "#007f73")):
+        for y, (key, _, colour) in enumerate(layers, 1):
             accepted = set(data[key])
             ax.broken_barh(list(ranges(indices)), (y-.29, .58), facecolors="#e2e8ed")
             ax.broken_barh(list(ranges(sorted(accepted))), (y-.29, .58), facecolors=colour)
@@ -37,16 +41,17 @@ def draw_timelines(series, labels, path):
             if not set(points) <= set(indices):
                 raise ValueError(f'Review points outside recording {data["id"]}')
             ax.scatter(points, [0]*len(points), marker=marker, color=colour, s=22, zorder=3)
-        ax.set(xlim=(indices[0]-.5, indices[-1]+.5), ylim=(-.37, 2.42), yticks=[0,1,2],
-               yticklabels=["Visual check", "Temporal", "Frame-wise"], xlabel="Source frame index",
+        ax.set(xlim=(indices[0]-.5, indices[-1]+.5), ylim=(-.37, len(layers)+.42),
+               yticks=range(len(layers)+1), yticklabels=["Visual check", *[layer[1] for layer in layers]],
+               xlabel="Source frame index",
                title=f'{data["setting"].title()} / {data["condition"]} / {data["id"].removeprefix("rec_")[:8]}')
         ax.xaxis.grid(alpha=.18)
         ax.set_axisbelow(True)
     if labels:
-        handles = [Patch(color="#4b66a0", label="Frame-wise accepted"), Patch(color="#007f73", label="Temporal accepted"),
-                   Patch(color="#e2e8ed", label="Rejected"), Line2D([], [], marker="o", ls="none", color="#27515c", label="Walker visible"),
+        handles = [Patch(color=colour, label=f"{name} accepted") for _, name, colour in reversed(layers)]
+        handles += [Patch(color="#e2e8ed", label="Rejected"), Line2D([], [], marker="o", ls="none", color="#27515c", label="Walker visible"),
                    Line2D([], [], marker="x", ls="none", color="#a35319", label="Walker absent")]
-        fig.legend(handles=handles, loc="outside lower center", ncol=5, frameon=False, fontsize=8)
+        fig.legend(handles=handles, loc="outside lower center", ncol=3 if len(layers) == 3 else 5, frameon=False, fontsize=8)
     fig.savefig(path, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
@@ -80,6 +85,7 @@ def main():
     parser.add_argument("--series", type=Path, help="Plot already measured frame statuses")
     parser.add_argument("--review-labels", type=Path, help="Manually checked source indices by sequence and state")
     parser.add_argument("--contact-sheets", action="store_true")
+    parser.add_argument("--include-legacy", action="store_true", help="Replay the bright-foreground detector")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -93,13 +99,15 @@ def main():
         parser.error("Replaying requires data root, inventory, both caches and recording IDs")
     sys.path.insert(0, str(args.repo.resolve()/"src"))
     from thermal_gait.data.audit import FrameReader
-    from thermal_gait.data.prepare import retained_geometry
+    from thermal_gait.data.prepare import foreground_geometry, retained_geometry
+    from thermal_gait.utils import load_config
 
     raw = {r["sequence_id"]: r for r in read_json(args.inventory)["recordings"]}
     temporal = {r["sequence_id"]: r for r in read_json(args.mixed_cache/"split_manifest.json")["recordings"]}
     cfg = read_json(args.framewise_cache/"preprocessing.json")["config"]
     if cfg["mode"] != "retain_v3":
         raise ValueError("Expected saved frame-wise detector recipe")
+    bright_cfg = load_config(args.repo / "configs/data.yaml")["preprocessing"] if args.include_legacy else None
     series = []
     with FrameReader(args.data_root) as reader:
         for key in args.recording:
@@ -111,6 +119,8 @@ def main():
             framewise = [f["index"] for f in refs if retained_geometry(reader.read(f),cfg)["mask_valid"]]
             data = {"id": key, "setting": row["environment"], "condition": row["condition"], "indices": indices,
                     "framewise": framewise, "temporal": cached["mask_valid_indices"]}
+            if bright_cfg is not None:
+                data["bright"] = [f["index"] for f in refs if foreground_geometry(reader.read(f), bright_cfg)["mask_valid"]]
             series.append(data)
             if args.contact_sheets:
                 focus = [53] if key == "rec_45ccacd6eac9eb32_gray" else []

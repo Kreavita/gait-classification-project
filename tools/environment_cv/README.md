@@ -40,3 +40,27 @@ To monitor a different batch that writes the same status layout, pass its output
 ## Report evidence
 
 The dataset explorer scripts `render_preprocessing_examples.py` and `render_detection_timelines.py` generate evidence from the dataset inventory and preprocessing caches. Use their `--help` output to choose inputs, recordings, and output paths. The collectors in `tools/report_support/` take the report or source path as an argument.
+
+## Bright-foreground indoor follow-up
+
+Run from the experiment checkout with its `.env` loaded. This follow-up
+keeps the original indoor folds, limits fitting to the six silhouette
+configurations, and uses a separate cache and output directory. For each task
+it scores frame-wise and temporal reference predictions on the same outdoor-free
+test subset retained by the bright-foreground detector.
+
+```bash
+set -a
+source .env
+set +a
+work="$HOME/gait-work-classification-v1"
+.venv/bin/python -u tools/environment_cv/run_bright_foreground_cv.py \
+  --study-root "$work/indoor_cv_v1" \
+  --extension-root "$work/indoor_cv_open_v1" \
+  --out "$work/bright_foreground_cv_v1" --stage full
+```
+
+The results are in `pooled_metrics.json`. The uncropped mask and box metrics
+are in `geometry.json`. `--stage smoke` verifies batch execution. Use
+`--include-legacy` with the explorer's preprocessing and timeline renderers
+to display the same bright-foreground decisions.

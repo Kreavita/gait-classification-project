@@ -51,38 +51,36 @@ def save(fig, path):
 
 
 def render_detectors(reader, examples, cfgs, args):
-    from thermal_gait.data.prepare import preprocess_frame, retained_geometry
+    from thermal_gait.data.prepare import foreground_geometry, retained_geometry
     from thermal_gait.data.temporal import TemporalSequence
 
     legacy, frame_cfg, temporal_cfg = cfgs
-    labels = ["Source grayscale", "Frame-wise detection", "Frame-wise crop",
-              "Temporal detection", "Temporal crop"]
+    detectors = [("Frame-wise", "framewise"), ("Temporal", "temporal")]
     if args.include_legacy:
-        labels.insert(1, "Bright-foreground crop")
+        detectors.insert(0, ("Bright foreground", "bright"))
+    labels = ["Source grayscale"] + [f"{name}\n{stage}" for name, _ in detectors for stage in ("detection", "crop")]
     n = len(labels)
     fig, axes = plt.subplots(len(examples), n, squeeze=False, figsize=(2.45*n, 2.15*len(examples)))
     provenance = []
     for row, (recording, pos) in zip(axes, examples):
         refs = recording["frames"]
         picture = reader.read(refs[pos]).convert("L")
-        frame = retained_geometry(picture, frame_cfg)
-        temporal = TemporalSequence(reader, refs, temporal_cfg).at(pos)
-        display(row[0], picture)
-        i = 1
+        geometry = {"framewise": retained_geometry(picture, frame_cfg),
+                    "temporal": TemporalSequence(reader, refs, temporal_cfg).at(pos)}
         if args.include_legacy:
-            result, reason = preprocess_frame(picture, legacy)
-            display(row[i], result["silhouette"] if result else None)
-            annotate(row[i], "Accepted" if result else reason.replace("_", " "))
-            i += 1
-        for j, geometry in enumerate((frame, temporal)):
-            overlay(row[i+2*j], geometry)
-            display(row[i+2*j+1], geometry["silhouette"] if geometry["mask_valid"] else None)
-            annotate(row[i+2*j], geometry["quality_flag"].replace("_", " "))
+            geometry["bright"] = foreground_geometry(picture, legacy)
+        display(row[0], picture)
+        decisions = {}
+        for i, (_, key) in enumerate(detectors):
+            detection = geometry[key]
+            overlay(row[1+2*i], detection)
+            display(row[2+2*i], detection["silhouette"] if detection["mask_valid"] else None)
+            decisions[key] = detection["quality_flag"] or "accepted"
+            annotate(row[1+2*i], decisions[key].replace("_", " "))
         source_index = refs[pos]["index"]
         annotate(row[0], f'{recording["environment"].title()} / {recording["condition"]} / frame {source_index}')
         provenance.append({"sequence_id": recording["sequence_id"], "index": source_index,
-                           "environment": recording["environment"], "condition": recording["condition"],
-                           "framewise": frame["quality_flag"], "temporal": temporal["quality_flag"]})
+                           "environment": recording["environment"], "condition": recording["condition"], **decisions})
     for ax, title in zip(axes[0], labels):
         ax.set_title(title)
     fig.subplots_adjust(hspace=.36, wspace=.07)
@@ -163,7 +161,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--samples-per-setting", type=int, default=1)
     parser.add_argument("--condition", choices=("normal", "bag", "fast"), default="bag")
-    parser.add_argument("--include-legacy", action="store_true", help="Include historical bright-foreground crops")
+    parser.add_argument("--include-legacy", action="store_true", help="Include the original bright-foreground mask, box and crop")
     args = parser.parse_args()
     if args.data_root is None or args.samples_per_setting < 1:
         parser.error("Set DATA_ROOT or --data-root and select at least one sample per setting")
