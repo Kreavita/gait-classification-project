@@ -64,3 +64,16 @@ The results are in `pooled_metrics.json`. The uncropped mask and box metrics
 are in `geometry.json`. `--stage smoke` verifies batch execution. Use
 `--include-legacy` with the explorer's preprocessing and timeline renderers
 to display the same bright-foreground decisions.
+
+The speed baseline reuses the saved bright-foreground folds and cached
+silhouettes. It measures centroid motion before cropping and scores the same
+outdoor-free test subsets as the silhouette comparison.
+
+```bash
+.venv/bin/python tools/environment_cv/run_bright_foreground_speed.py \
+  --study-root "$work/indoor_cv_v1" --bright-root "$work/bright_foreground_cv_v1"
+```
+
+The result is `pooled_speed.json`. Per-recording apparent displacement is
+saved in `speed_measurements.json` in pixels per source frame and body heights
+per source frame.
